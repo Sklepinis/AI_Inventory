@@ -1,0 +1,76 @@
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap");
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --s50: 248 250 252; --s100: 241 245 249; --s200: 226 232 240; --s300: 203 213 225; --s400: 148 163 184;
+  --s500: 100 116 139; --s600: 71 85 105; --s700: 51 65 85; --s800: 30 41 59; --s900: 15 23 42;
+  --surface: 255 255 255;
+  --page: 238 242 249;
+  color-scheme: light;
+}
+.dark {
+  --s50: 20 27 45; --s100: 26 35 56; --s200: 41 52 78; --s300: 62 75 104; --s400: 118 131 158;
+  --s500: 148 160 184; --s600: 176 186 206; --s700: 203 211 226; --s800: 226 232 241; --s900: 244 247 251;
+  --surface: 17 24 41;
+  --page: 9 13 26;
+  color-scheme: dark;
+}
+
+@layer base {
+  body { @apply text-slate-800 antialiased; background: rgb(var(--page)); }
+  body::before {
+    content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+    background: radial-gradient(900px 420px at 85% -10%, rgb(79 125 245 / .10), transparent 60%),
+                radial-gradient(700px 380px at -5% 10%, rgb(122 156 249 / .08), transparent 60%);
+  }
+  h1 { @apply text-2xl font-semibold tracking-tight text-slate-900; }
+  h2 { @apply text-base font-semibold text-slate-900; }
+  ::selection { background: rgb(79 125 245 / .25); }
+}
+
+@layer components {
+  .card { @apply rounded-2xl border border-slate-200/70 bg-white shadow-card; }
+  .btn { @apply inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 shadow-sm transition hover:border-slate-300 hover:bg-slate-50 active:scale-[.98] disabled:cursor-not-allowed disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/60; }
+  .btn-primary { @apply border-brand-600 bg-brand-600 text-white shadow-[0_6px_16px_-6px_rgb(59_102_232/.7)] hover:border-brand-700 hover:bg-brand-700; }
+  .btn-danger { @apply border-red-600 bg-red-600 text-white hover:border-red-700 hover:bg-red-700; }
+  .btn-ghost { @apply border-transparent bg-transparent shadow-none hover:bg-slate-100; }
+  .input { @apply w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 transition focus:border-brand-500 focus:outline-none focus:ring-4 focus:ring-brand-500/15; }
+  .label { @apply mb-1.5 block text-xs font-medium text-slate-500; }
+  .th { @apply whitespace-nowrap px-4 py-3 text-left text-xs font-medium text-slate-500; }
+  .td { @apply px-4 py-3 text-sm; }
+  .table-head { @apply bg-slate-50/80 border-b border-slate-200/70; }
+  .pill { @apply inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium; }
+}
+
+/* Dark-mode equivalents for coloured backgrounds (the slate scale is inverted via variables) */
+.dark .bg-white { background-color: rgb(var(--surface)); }
+.dark .bg-white\/80 { background-color: rgb(var(--surface) / .8); }
+.dark .bg-amber-50, .dark .bg-amber-100 { background-color: rgb(245 158 11 / .14); }
+.dark .bg-red-50, .dark .bg-red-100, .dark .bg-red-50\/60 { background-color: rgb(239 68 68 / .14); }
+.dark .bg-emerald-50, .dark .bg-emerald-100 { background-color: rgb(16 185 129 / .14); }
+.dark .bg-sky-50, .dark .bg-sky-100 { background-color: rgb(14 165 233 / .14); }
+.dark .bg-brand-50, .dark .bg-brand-100 { background-color: rgb(79 125 245 / .16); }
+.dark .text-amber-700, .dark .text-amber-800, .dark .text-amber-900 { color: rgb(252 211 77); }
+.dark .text-red-700, .dark .text-red-800 { color: rgb(252 165 165); }
+.dark .text-emerald-700, .dark .text-emerald-800, .dark .text-emerald-900 { color: rgb(110 231 183); }
+.dark .text-sky-800, .dark .text-sky-900 { color: rgb(125 211 252); }
+.dark .text-brand-700, .dark .text-brand-800 { color: rgb(147 176 252); }
+.dark .border-amber-200, .dark .border-amber-300 { border-color: rgb(245 158 11 / .35); }
+.dark .border-red-200 { border-color: rgb(239 68 68 / .35); }
+.dark .border-emerald-200 { border-color: rgb(16 185 129 / .35); }
+.dark .border-sky-200 { border-color: rgb(14 165 233 / .35); }
+.dark .bg-slate-100 .text-slate-400 { color: rgb(var(--s400)); }
+
+.scroll-thin::-webkit-scrollbar { height: 8px; width: 8px; }
+.scroll-thin::-webkit-scrollbar-thumb { background: rgb(var(--s300)); border-radius: 8px; }
+@media (prefers-reduced-motion: reduce) { * { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+
+/* In dark mode the `.dark .bg-white` rule also leaks into `.btn` (via @apply) - restore the button colours */
+.dark .btn-primary { background-color: rgb(59 102 232); border-color: rgb(59 102 232); color: #fff; }
+.dark .btn-primary:hover { background-color: rgb(47 82 201); border-color: rgb(47 82 201); }
+.dark .btn-danger { background-color: rgb(220 38 38); border-color: rgb(220 38 38); color: #fff; }
+.dark .btn-danger:hover { background-color: rgb(185 28 28); }
+.dark .btn-ghost { background-color: transparent; border-color: transparent; }
+.dark .btn-ghost:hover { background-color: rgb(var(--s100)); }

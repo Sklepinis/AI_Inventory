@@ -1,0 +1,98 @@
+# General-purpose everyday-object detector.
+#
+#   python -m training all --config training/configs/general.yaml
+#
+# Every class is a unified name mapped to the names used by each dataset (case-insensitive).
+# Find names with:  python -m training classes --source openimages --search phone
+# Any value can be overridden with environment variables, e.g. TRAIN_EPOCHS=80 TRAIN_MAX_PER_CLASS=300.
+
+name: general-everyday
+data_dir: training_data          # downloads, datasets and runs (relative to backend/)
+max_per_class: 200               # images per class per source - keeps the download to roughly 1-2 GB
+
+classes:
+  # people & clothing
+  person:            {coco: [person],        openimages: [Person, Man, Woman, Boy, Girl]}
+  shoe:              {openimages: [Footwear]}
+  hat:               {openimages: [Hat]}
+  backpack:          {coco: [backpack],      openimages: [Backpack]}
+  handbag:           {coco: [handbag],       openimages: [Handbag]}
+  # electronics & computers
+  mobile phone:      {coco: [cell phone],    openimages: [Mobile phone]}
+  laptop:            {coco: [laptop],        openimages: [Laptop]}
+  computer keyboard: {coco: [keyboard],      openimages: [Computer keyboard]}
+  computer mouse:    {coco: [mouse],         openimages: [Computer mouse]}
+  television:        {coco: [tv],            openimages: [Television]}
+  clock:             {coco: [clock],         openimages: [Clock, Wall clock, Alarm clock]}
+  # furniture
+  chair:             {coco: [chair],         openimages: [Chair]}
+  table:             {coco: [dining table],  openimages: [Table, Kitchen & dining room table, Coffee table]}
+  couch:             {coco: [couch],         openimages: [Couch]}
+  bed:               {coco: [bed],           openimages: [Bed]}
+  potted plant:      {coco: [potted plant],  openimages: [Houseplant]}
+  # household & kitchen
+  bottle:            {coco: [bottle],        openimages: [Bottle]}
+  cup:               {coco: [cup],           openimages: [Coffee cup, Mug]}
+  bowl:              {coco: [bowl],          openimages: [Bowl]}
+  umbrella:          {coco: [umbrella],      openimages: [Umbrella]}
+  # food
+  apple:             {coco: [apple],         openimages: [Apple]}
+  banana:            {coco: [banana],        openimages: [Banana]}
+  orange:            {coco: [orange],        openimages: [Orange (fruit)]}
+  # office supplies
+  book:              {coco: [book],          openimages: [Book]}
+  scissors:          {coco: [scissors],      openimages: [Scissors]}
+  pen:               {openimages: [Pen]}
+  # tools
+  hammer:            {openimages: [Hammer]}
+  screwdriver:       {openimages: [Screwdriver]}
+  # vehicles
+  car:               {coco: [car],           openimages: [Car]}
+  bicycle:           {coco: [bicycle],       openimages: [Bicycle]}
+  # animals
+  dog:               {coco: [dog],           openimages: [Dog]}
+  cat:               {coco: [cat],           openimages: [Cat]}
+  # sports equipment
+  ball:              {coco: [sports ball],   openimages: [Football, Tennis ball, Golf ball, Cricket ball, Rugby ball]}
+
+sources:
+  coco:
+    enabled: true
+    split: val2017                # val2017 = 5k images (annotations download ~241 MB once); train2017 = 118k
+  openimages:
+    enabled: true
+    splits: [validation, test]    # validation (41k images) / test (125k); 'train' needs allow_large_annotations
+    allow_large_annotations: false
+    skip_group_images: true       # images with "group" boxes (many objects in one box) cannot be counted
+  objects365:                     # manual import: download Objects365 yourself, then point to its COCO JSON
+    enabled: false                #   and add 'objects365: [names]' to the classes above
+    annotations: ""
+    images: ""
+  local:                          # your own dataset (YOLO folder with data.yaml, or COCO JSON)
+    enabled: false
+    format: yolo
+    path: ""
+
+split: {val: 0.15, test: 0.10, seed: 42}
+
+train:
+  model: yolo11s.pt               # pretrained starting point (transfer learning); yolo11n.pt is faster, yolo11m.pt more accurate
+  epochs: 60
+  imgsz: 640
+  batch: 16
+  patience: 15                    # stop early when validation stops improving
+  save_period: 10                 # extra checkpoint every N epochs (last.pt/best.pt are always kept)
+  device: auto                    # auto = GPU if available
+  workers: 2
+  # fine-tuning settings for small datasets: keep the pretrained backbone, learn gently
+  # (with the defaults, a ~2k image dataset made the model forget what it already knew)
+  args:
+    freeze: 10                    # freeze the first 10 layers (the pretrained backbone)
+    optimizer: AdamW
+    lr0: 0.0005
+    warmup_epochs: 1
+    cos_lr: true
+
+export:
+  install: true                   # copy best.pt to backend/models/<name>.pt (+ metadata JSON)
+  formats: []                     # e.g. [onnx] (needs: pip install onnx)

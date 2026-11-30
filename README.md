@@ -1,0 +1,190 @@
+# AI-based Inventory Management System
+
+A web application that detects objects in a photo or camera frame with a YOLO model, counts them by category,
+assigns them to storage locations and - **only after the user confirms** - updates the inventory and the quantity
+history. It works on desktops, tablets and phones (in the browser).
+
+```
+backend/   FastAPI + SQLAlchemy + Ultralytics YOLO + OpenCV   (Python)
+frontend/  React + TypeScript + Vite + Tailwind CSS + React Router + Lucide + Axios
+docker-compose.yml   PostgreSQL 16 + API + nginx (HTTPS)
+```
+
+## Users and roles
+
+Sign-in with email and password (JWT; passwords hashed with bcrypt; 8 failed attempts block that email for 5 minutes).
+The initial administrator is created in an empty database from `ADMIN_EMAIL` / `ADMIN_PASSWORD` (`.env`); `SECRET_KEY` is required.
+
+| Action | User | Administrator |
+|---|---|---|
+| Recognition, monitoring, history, export | yes | yes |
+| Create and edit inventory items | yes | yes |
+| Delete inventory items | - | yes |
+| Categories and storage locations (create/edit/delete) | view only | yes |
+| Settings and AI model | - | yes |
+| User management (create, roles, disable, password reset) | - | yes |
+
+Every user can change their own name, email, profile photo and password (top left of the sidebar -> profile card).
+History and the recognition list show who performed each action. Profile photos are served under a random file name.
+
+## Architecture
+
+| Layer | Files |
+|---|---|
+| REST routes | `backend/app/api/` - `auth`, `users`, `inventory`, `catalog` (categories, locations), `recognition`, `history` (+ exports), `monitoring`, `settings`, `stats` |
+| Services | `services/image_service.py` (validation, preparation), `object_detector.py` (YOLO, independent of inventory), `recognition_service.py`, `inventory_service.py`, `export_service.py` |
+| Data | `models.py`: `User`, `InventoryItem`, `Category`, `StorageLocation`, `RecognitionOperation`, `DetectionResult`, `InventoryTransaction`, `MonitoringConfiguration` |
+| Real time | `GET /ws` - operation status notifications (with a periodic fallback check; sign-in required) |
+
+Operation statuses: `PROCESSING -> PENDING_REVIEW -> CONFIRMED | REJECTED`, or `FAILED` on error (can be retried).
+The inventory is **never** changed before confirmation; confirmation and history entries happen in a single DB transaction.
+
+## Quick start (development)
+
+**Server** (Python 3.12):
+```bash
+cd backend
+python -m venv .venv && .venv\Scripts\activate        # Linux/macOS: source .venv/bin/activate
+pip install -r requirements.txt
+uvicorn app.main:app --reload                          # http://localhost:8000/docs
+```
+SQLite (`inventory.db`) is created automatically together with sample reference data (categories Bottles/Cups/Books
+-> YOLO classes bottle/cup/book; locations "Shelf A", "Warehouse"). The model is loaded when the server starts;
+`yolo11n.pt` is downloaded automatically (internet required the first time). If the model cannot be loaded this is
+shown clearly in Settings and the recognition operation is marked `FAILED` - results are never fabricated.
+Default development login: `admin@example.com` / `admin123` (change it in your profile).
+
+**Client**:
+```bash
+cd frontend && npm install && npm run dev              # http://localhost:5173
+```
+Browsers only allow the camera over HTTPS or `localhost`.
+
+## AI model: demonstration vs. custom
+
+- The default `yolo11n.pt` is a **demonstration COCO model** (80 generic classes: bottle, cup, book, laptop, person...).
+  It does not recognise specific warehouse products.
+- For custom weights: `YOLO_MODEL_PATH=./models/best.pt` (`.env`) or *Settings -> Model weights file*.
+  If the given file does not exist, the default model is used and a warning is shown.
+- Accuracy (mAP, counting error) has **not been measured** - see `scripts/evaluate.py` to do it with your own data.
+
+## Docker deployment
+
+```bash
+mkdir certs   # put fullchain.pem and privkey.pem here (e.g. mkcert or Let's Encrypt)
+# create .env from .env.example (SECRET_KEY, ADMIN_PASSWORD)
+docker compose up --build
+```
+App: `https://<server-address>`. Put custom weights in `backend/models/` and set
+`YOLO_MODEL_PATH=/srv/models/best.pt`. Configuration example: `.env.example`.
+
+## Focusing on the item you care about
+
+A generic model sees everything in a photo (people, chairs, background). Recognition therefore filters its output:
+
+- **Only my categories** (default): only objects whose YOLO class belongs to one of your categories are counted.
+  Anything else is ignored - the result says how many objects were skipped and offers "Show all objects".
+- **One item** mode: only the most prominent object (confident, large, near the centre) is counted. The others stay
+  listed but greyed out, so you can restore them.
+- **Minimum object size** (Settings, default 1% of the image) drops tiny background objects. Detections below 25%
+  confidence are never listed.
+
+Choose the mode per photo on the Recognition page; the defaults live in Settings (admin).
+
+## Automatic monitoring - limitation
+
+Frames are captured by the **browser**, so monitoring only works while the app is open and the camera is available
+(interval 1-60 min). Closing the tab or reloading the page stops it - the UI shows this and the server state is reset.
+Frames that fail to upload are queued and re-sent in order. Every frame becomes a recognition operation that must
+be confirmed.
+
+## Tests and code quality
+```bash
+cd backend && pytest && ruff check .     # 33 tests using a fake detector (PyTorch not required)
+cd frontend && npm test && npm run build
+```
+
+## API summary
+
+`/api/auth/login|me|me/password|me/avatar` - `/api/users` (admin) -
+`/api/inventory` (GET, POST, GET/PUT/DELETE `/{id}`, `/low-stock`, `/{id}/image`) -
+`/api/recognition/upload|camera` (202), `GET /api/recognition[/{id}]`, `/{id}/confirm|reject|retry` -
+`/api/categories`, `/api/locations` (CRUD) - `/api/history[/{id}]` -
+`/api/export/inventory|history|recognition?format=csv|xlsx` -
+`/api/monitoring` (GET), `/start`, `/stop`, `PUT /configuration` - `/api/settings` - `/api/stats`.
+
+## General-purpose object detection
+
+The detector is general-purpose: it is not specialised for retail or any industry. It recognises the objects in
+its **trained class vocabulary** only - it does not recognise every possible object. Detections below the confidence
+threshold are shown as **UNKNOWN** (the model's guess is shown as a hint, never used as a label) and must be
+assigned to a category or removed before a recognition can be confirmed.
+
+The inventory treats detections as generic objects: assign any object to any category, rename it or create a new
+category directly in the review (renaming a confident detection links its class for next time), correct quantities
+and confirm. A category can match several model class names, comma-separated and case-insensitive
+(`cup, mug, coffee cup`), so models trained on different datasets work with the same categories.
+
+### Training pipeline (`backend/training/`)
+
+Configured by YAML (`training/configs/*.yaml`) with environment-variable overrides
+(`TRAIN_EPOCHS`, `TRAIN_MODEL`, `TRAIN_MAX_PER_CLASS`, `TRAIN_BATCH`, `TRAIN_IMGSZ`, `TRAIN_DEVICE`, `TRAIN_DATA_DIR`, ...).
+
+```bash
+cd backend
+python -m training classes --source openimages --search phone   # find class names
+python -m training download --config training/configs/general.yaml
+python -m training prepare  --config training/configs/general.yaml
+python -m training validate --config training/configs/general.yaml
+python -m training train    --config training/configs/general.yaml   # --resume continues an interrupted run
+python -m training evaluate --config training/configs/general.yaml
+python -m training export   --config training/configs/general.yaml
+python -m training all      --config training/configs/general.yaml   # everything above
+python -m training compare  --config training/configs/general.yaml --weights models/general-everyday.pt --weights yolo11m.pt
+                                                              # side-by-side AP on held-out Open Images photos
+```
+
+| Step | What it does |
+|---|---|
+| download | COCO 2017 and Open Images V7 **subsets**: only the configured classes, at most `max_per_class` images per class (no full-dataset downloads; the Open Images *train* annotations (2.3 GB) need `allow_large_annotations: true`). Objects365 and your own datasets (YOLO folder or COCO JSON) are imported manually from disk. |
+| prepare | maps each dataset's class names to one unified vocabulary, drops crowd/group boxes (they cannot be counted), clips boxes, splits train/val/test (every class gets validation images where possible), writes a YOLO dataset + `summary.json` |
+| validate | unreadable images, missing/malformed labels, class ids, boxes outside the image, classes with too few examples |
+| train | transfer learning from pretrained Ultralytics YOLO weights; `last.pt`/`best.pt` plus a checkpoint every `save_period` epochs; early stopping |
+| evaluate | mAP@0.5, mAP@0.5:0.95, precision, recall and per-class AP on the **test** split (never used for training), saved as JSON |
+| export | installs `models/<name>.pt` (+ metadata JSON) for the app; optional ONNX/other formats |
+
+`configs/general.yaml` covers ~33 everyday classes (people, clothing, electronics, furniture, household, food,
+office supplies, tools, vehicles, animals, sports equipment). `configs/general-large.yaml` is the same list on a
+yolo11m base with far more data (several GB, hours of GPU). `configs/quick.yaml` is a 3-class smoke test.
+Use the trained model via *Settings -> Model weights file* (`./models/general-everyday.pt`, Docker: `/srv/models/...`).
+Requires the CUDA build of PyTorch for GPU training: `pip install torch torchvision --index-url https://download.pytorch.org/whl/cu126`.
+
+## Training on your own confirmed photos
+
+1. Use the app and **confirm** recognitions, fixing wrong labels with the Category dropdown - confirmed photos are the training data.
+2. *Settings -> Training data* shows how many labelled objects you have per class (aim for ~100 each) and downloads a ready-made dataset (ZIP).
+3. Train (GPU is used automatically; install the CUDA build of PyTorch once):
+   ```bash
+   pip install --upgrade torch torchvision --index-url https://download.pytorch.org/whl/cu126
+   cd backend && python -m scripts.train --zip training_dataset.zip
+   ```
+   `--zip` also accepts a Roboflow "YOLO" export; `--data path/to/data.yaml` uses an extracted dataset; `--from-db` builds from the local DB.
+4. The script prints validation accuracy per class and saves `models/custom_<date>.pt`; put that path in *Settings -> Model weights file*.
+5. Keep using the app, correct mistakes, and retrain every few weeks (`--model models/custom_<date>.pt` continues from the last result).
+
+## Training data and evaluation
+```bash
+cd backend
+python -m scripts.make_dataset --from-db --out dataset                 # confirmed operations -> YOLO format
+python -m scripts.make_dataset --images photos/ --classes bottle,cup --out dataset
+yolo detect train data=dataset/data.yaml model=yolo11n.pt epochs=50 imgsz=640
+python -m scripts.evaluate counts --images testdata/ --labels testdata/labels.csv --conf 0.5
+python -m scripts.evaluate map --data dataset/data.yaml --weights runs/detect/train/weights/best.pt
+```
+
+## Notes
+- Detections without a category create a category from the YOLO class on confirmation (rename it later on the Categories page).
+- Applying results: "set quantity" (default) or "add"; optionally, items in the same location that are not in the photo are set to 0.
+- Deleting an inventory item keeps its quantity history (shown as a deleted item).
+- Migrations: `alembic upgrade head` (Docker does this automatically).
+- Categories and locations cannot be deleted while inventory items use them.

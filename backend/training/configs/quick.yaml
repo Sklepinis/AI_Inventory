@@ -1,0 +1,14 @@
+# Tiny smoke-test configuration: checks the whole pipeline in a few minutes (not a useful model).
+#   python -m training all --config training/configs/quick.yaml
+name: quick-test
+data_dir: training_data
+max_per_class: 15
+classes:
+  mobile phone: {coco: [cell phone], openimages: [Mobile phone]}
+  bottle:       {coco: [bottle],     openimages: [Bottle]}
+  cup:          {coco: [cup],        openimages: [Coffee cup, Mug]}
+sources:
+  openimages: {enabled: true, splits: [validation]}
+split: {val: 0.2, test: 0.1, seed: 1}
+train: {model: yolo11n.pt, epochs: 3, imgsz: 640, batch: 8, patience: 3, save_period: -1, device: auto, workers: 2}
+export: {install: false, formats: []}

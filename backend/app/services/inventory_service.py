@@ -1,0 +1,159 @@
+from datetime import datetime
+
+from sqlalchemy import func, select, update
+from sqlalchemy.orm import Session, joinedload
+
+from ..models import (
+    CONFIRMED,
+    Category,
+    InventoryItem,
+    InventoryTransaction,
+    RecognitionOperation,
+)
+
+SORTS = {
+    "name": InventoryItem.name, "quantity": InventoryItem.quantity,
+    "min_quantity": InventoryItem.min_quantity, "updated_at": InventoryItem.updated_at,
+    "created_at": InventoryItem.created_at, "category": Category.name,
+}
+
+
+class InventoryService:
+    def __init__(self, db: Session):
+        self.db = db
+
+    def _query(self, q=None, category_id=None, location_id=None, low_stock=False):
+        stmt = (select(InventoryItem).join(Category, InventoryItem.category_id == Category.id)
+                .options(joinedload(InventoryItem.category), joinedload(InventoryItem.location)))
+        if q:
+            stmt = stmt.where(func.lower(InventoryItem.name).contains(q.lower()))
+        if category_id:
+            stmt = stmt.where(InventoryItem.category_id == category_id)
+        if location_id:
+            stmt = stmt.where(InventoryItem.location_id == location_id)
+        if low_stock:
+            stmt = stmt.where(InventoryItem.min_quantity > 0,
+                              InventoryItem.quantity < InventoryItem.min_quantity)
+        return stmt
+
+    def search(self, q=None, category_id=None, location_id=None, low_stock=False,
+               sort="name", order="asc", page=1, page_size=25):
+        stmt = self._query(q, category_id, location_id, low_stock)
+        total = self.db.scalar(select(func.count()).select_from(
+            select(InventoryItem.id).where(*stmt._where_criteria).subquery()))
+        col = SORTS.get(sort, InventoryItem.name)
+        col = col.desc() if order == "desc" else col.asc()
+        items = self.db.scalars(stmt.order_by(col, InventoryItem.id).offset((page - 1) * page_size)
+                                .limit(page_size)).unique().all()
+        return items, total
+
+    def search_all(self, q=None, category_id=None, location_id=None, low_stock=False):
+        return self.db.scalars(self._query(q, category_id, location_id, low_stock)
+                               .order_by(InventoryItem.name)).unique().all()
+
+    def low_stock(self) -> list[InventoryItem]:
+        return list(self.search_all(low_stock=True))
+
+    def set_quantity(self, item: InventoryItem, new_qty: int, reason: str, op_type: str,
+                     operation_id: int | None = None,
+                     user_id: int | None = None) -> InventoryTransaction | None:
+        if new_qty < 0:
+            raise ValueError("Quantity cannot be negative")
+        if new_qty == item.quantity:
+            return None
+        tx = InventoryTransaction(
+            item_id=item.id, item_name=item.name, old_quantity=item.quantity,
+            new_quantity=new_qty, reason=reason, op_type=op_type, operation_id=operation_id,
+            user_id=user_id)
+        item.quantity = new_qty
+        self.db.add(tx)
+        return tx
+
+    def create_item(self, data: dict, user_id: int | None = None) -> InventoryItem:
+        qty = data.pop("quantity", 0)
+        item = InventoryItem(quantity=0, **data)
+        self.db.add(item)
+        self.db.flush()
+        self.set_quantity(item, qty, "Item created", "manual", user_id=user_id)
+        self.db.commit()
+        return item
+
+    def update_item(self, item: InventoryItem, data: dict,
+                    user_id: int | None = None) -> InventoryItem:
+        """Updates the item in a single transaction together with the history entry."""
+        reason = data.pop("reason", "Manual edit")
+        qty = data.pop("quantity", None)
+        for k, v in data.items():
+            if v is not None:
+                setattr(item, k, v)
+        if qty is not None:
+            self.set_quantity(item, qty, reason, "manual", user_id=user_id)
+        self.db.commit()
+        return item
+
+    def apply_operation(self, op: RecognitionOperation, mode: str = "set",
+                        zero_missing: bool = False, user_id: int | None = None) -> list[InventoryTransaction]:
+        """mode="set": the quantity becomes equal to the counted one; "add": the counted quantity is added.
+        zero_missing: items in the same location that are not visible in the photo are set to 0.
+        A single DB transaction: either everything changes, or nothing."""
+        counts: dict[int, int] = {}
+        for d in op.detections:
+            if d.removed or d.category_id is None:
+                continue
+            counts[d.category_id] = counts.get(d.category_id, 0) + d.quantity
+        changes = []
+        try:
+            for cat_id, n in counts.items():
+                cat = self.db.get(Category, cat_id)
+                item = self.db.scalar(select(InventoryItem).where(
+                    InventoryItem.category_id == cat_id,
+                    InventoryItem.location_id == cat.default_location_id).order_by(InventoryItem.id))
+                if item is None:  # one item per category/location, not one per detection
+                    item = InventoryItem(name=cat.name, category_id=cat_id,
+                                         location_id=cat.default_location_id)
+                    self.db.add(item)
+                    self.db.flush()
+                new_qty = item.quantity + n if mode == "add" else n
+                tx = self.set_quantity(item, new_qty, f"Recognition operation #{op.id}",
+                                       "recognition", op.id, user_id)
+                if tx:
+                    changes.append(tx)
+            if zero_missing and mode == "set":
+                locs = {self.db.get(Category, c).default_location_id for c in counts} - {None}
+                if locs:
+                    stale = self.db.scalars(select(InventoryItem).where(
+                        InventoryItem.location_id.in_(locs),
+                        InventoryItem.category_id.not_in(list(counts)), InventoryItem.quantity > 0))
+                    for item in stale:
+                        tx = self.set_quantity(
+                            item, 0, f"Recognition operation #{op.id}: not found in the photo",
+                            "recognition", op.id, user_id)
+                        if tx:
+                            changes.append(tx)
+            op.status = CONFIRMED
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+            raise
+        return changes
+
+    def delete_item(self, item: InventoryItem):
+        """History is kept (item_id is cleared, the name stays in the entry)."""
+        self.db.execute(update(InventoryTransaction).where(InventoryTransaction.item_id == item.id)
+                        .values(item_id=None))
+        self.db.delete(item)
+        self.db.commit()
+
+    def history(self, item_id=None, op_type=None, date_from: datetime | None = None,
+                date_to: datetime | None = None, limit=1000):
+        stmt = select(InventoryTransaction)
+        if item_id:
+            stmt = stmt.where(InventoryTransaction.item_id == item_id)
+        if op_type:
+            stmt = stmt.where(InventoryTransaction.op_type == op_type)
+        if date_from:
+            stmt = stmt.where(InventoryTransaction.created_at >= date_from)
+        if date_to:
+            stmt = stmt.where(InventoryTransaction.created_at <= date_to)
+        return self.db.scalars(stmt.order_by(InventoryTransaction.created_at.desc(),
+                                             InventoryTransaction.id.desc()).limit(limit)).all()

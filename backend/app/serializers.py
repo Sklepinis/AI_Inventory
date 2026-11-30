@@ -1,0 +1,49 @@
+from .models import Category, InventoryItem, InventoryTransaction, RecognitionOperation, User
+from .schemas import DetectionOut, ItemOut, OperationOut, TransactionOut, UserOut
+
+UNKNOWN_LABEL = "Unknown"  # low-confidence detections are never given an invented label
+
+
+def user_out(u: User) -> UserOut:
+    return UserOut(id=u.id, email=u.email, name=u.name, role=u.role, is_active=u.is_active,
+                   avatar_url=f"/media/{u.avatar_path}" if u.avatar_path else None,
+                   created_at=u.created_at)
+
+
+def item_out(i: InventoryItem) -> ItemOut:
+    return ItemOut(
+        id=i.id, name=i.name, description=i.description, category_id=i.category_id,
+        category_name=i.category.name, location_id=i.location_id,
+        location_name=i.location.name if i.location else None,
+        quantity=i.quantity, min_quantity=i.min_quantity,
+        low_stock=i.min_quantity > 0 and i.quantity < i.min_quantity,
+        image_url=f"/media/{i.image_path}" if i.image_path else None,
+        created_at=i.created_at, updated_at=i.updated_at)
+
+
+def tx_out(c: InventoryTransaction) -> TransactionOut:
+    return TransactionOut(
+        id=c.id, item_id=c.item_id, item_name=c.item_name, old_quantity=c.old_quantity,
+        new_quantity=c.new_quantity, difference=c.difference, op_type=c.op_type,
+        reason=c.reason, operation_id=c.operation_id,
+        user_name=(c.user.name or c.user.email) if c.user else None, created_at=c.created_at)
+
+
+def op_out(op: RecognitionOperation, cats: dict[int, Category]) -> OperationOut:
+    counts: dict[str, int] = {}
+    for d in op.detections:
+        if d.removed:
+            continue
+        if d.category_id in cats:
+            name = cats[d.category_id].name
+        else:
+            name = UNKNOWN_LABEL if d.low_confidence else f"? {d.class_name}"
+        counts[name] = counts.get(name, 0) + d.quantity
+    return OperationOut(
+        id=op.id, status=op.status, source=op.source, error=op.error,
+        model_version=op.model_version, confidence_threshold=op.confidence_threshold,
+        user_name=(op.user.name or op.user.email) if op.user else None, created_at=op.created_at,
+        focus=(op.options or {}).get("focus", "all"), known_only=(op.options or {}).get("known_only", True),
+        ignored=(op.options or {}).get("ignored", 0),
+        detections=[DetectionOut.model_validate(d) for d in op.detections],
+        counts=counts, image_url=f"/media/{op.image_path}")
