@@ -1,6 +1,8 @@
 from datetime import datetime
 from typing import Literal
 
+Unit = Literal["pcs", "box", "pack", "pair", "set", "kg", "g", "l", "ml", "m"]
+
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 
@@ -138,6 +140,12 @@ class ItemIn(BaseModel):
     min_quantity: int = Field(ge=0, default=0)
     cost_price: float = Field(ge=0, le=10_000_000, default=0)
     sale_price: float = Field(ge=0, le=10_000_000, default=0)
+    barcode: str | None = Field(default=None, max_length=64)
+    sku: str | None = Field(default=None, max_length=64)
+    unit: Unit = "pcs"
+    pack_size: int | None = Field(default=None, ge=1, le=100_000)
+    variant_of_id: int | None = None
+    variant_label: str | None = Field(default=None, max_length=120)
 
 
 class ItemUpdate(BaseModel):
@@ -150,7 +158,20 @@ class ItemUpdate(BaseModel):
     min_quantity: int | None = Field(default=None, ge=0)
     cost_price: float | None = Field(default=None, ge=0, le=10_000_000)
     sale_price: float | None = Field(default=None, ge=0, le=10_000_000)
+    barcode: str | None = Field(default=None, max_length=64)
+    sku: str | None = Field(default=None, max_length=64)
+    unit: Unit | None = None
+    pack_size: int | None = Field(default=None, ge=1, le=100_000)
+    variant_of_id: int | None = None
+    variant_label: str | None = Field(default=None, max_length=120)
     reason: str = "Manual edit"
+
+
+class AdjustIn(BaseModel):
+    """Quick change after scanning: add/remove units, or set the quantity."""
+    delta: int | None = Field(default=None, ge=-100_000, le=100_000)
+    set_to: int | None = Field(default=None, ge=0, le=10_000_000)
+    reason: str = Field(default="Barcode scan", max_length=300)
 
 
 class ItemOut(BaseModel):
@@ -166,6 +187,15 @@ class ItemOut(BaseModel):
     low_stock: bool
     cost_price: float | None = None  # None when the user may not see prices
     sale_price: float | None = None
+    barcode: str | None = None
+    sku: str | None = None
+    unit: str = "pcs"
+    pack_size: int | None = None
+    variant_of_id: int | None = None
+    variant_of_name: str | None = None
+    variant_label: str | None = None
+    display_name: str = ""
+    variants: int = 0  # how many variants this item has
     image_url: str | None
     created_at: datetime
     updated_at: datetime
@@ -274,3 +304,34 @@ class MonitoringOut(BaseModel):
     started_at: datetime | None
     last_capture_at: datetime | None
     recent_operations: list[OperationOut] = []
+
+
+class SampleOut(BaseModel):
+    id: int
+    category_id: int
+    image_url: str
+    bbox: list[float]
+    width: int
+    height: int
+    created_at: datetime
+
+
+class AuditOut(BaseModel):
+    id: int
+    organization_id: int | None
+    organization_name: str | None = None
+    user_name: str
+    action: str
+    entity_type: str
+    entity_id: int | None
+    summary: str
+    changes: dict | None
+    ip: str | None
+    created_at: datetime
+
+
+class AuditPage(BaseModel):
+    items: list[AuditOut]
+    total: int
+    page: int
+    page_size: int

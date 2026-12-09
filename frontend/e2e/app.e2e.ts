@@ -126,3 +126,78 @@ test("dark mode can be switched on", async ({ page }) => {
   await page.getByRole("button", { name: wasDark ? "Light mode" : "Dark mode" }).first().click();
   await expect(html).toHaveClass(wasDark ? /^(?!.*dark)/ : /dark/);
 });
+
+// a tiny valid PNG (orange square) for upload tests
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAKAAAAB4CAIAAAD6wG44AAABMElEQVR4nO3RAQkAIQDAQP2EBjOsET6FCOMuwWDz7DXo+l4HcJfBcQbHGRxncJzBcQbHGRxncJzBcQbHGRxncJzBcQbHGRxncJzBcQbHGRxncJzBcQbHGRxncJzBcQbHGRxncJzBcQbHGRxncJzBcQbHGRxncJzBcQbHGRxncJzBcQbHGRxncJzBcQbHGRxncJzBcQbHGRxncJzBcQbHGRxncJzBcQbHGRxncJzBcQbHGRxncJzBcQbHGRxncJzBcQbHGRxncJzBcQbHGRxncJzBcQbHGRxncJzBcQbHGRxncJzBcQbHGRxncJzBcQbHGRxncJzBcQbHGRxncJzBcQbHGRxncJzBcQbHGRxncJzBcQbHGRxncJzBcQbHGRxncJzBcQbHGRxncJzBcQaPth/QUQK8Hr+xHwAAAABJRU5ErkJggg==", "base64");
+
+test("barcode: unknown code creates an item, scanning it again adjusts the stock", async ({ page }) => {
+  await signIn(page, ADMIN);
+  await page.goto("/inventory");
+  await page.getByRole("button", { name: "Scan" }).click();
+  // no camera in the test browser: type the code (as a USB scanner would)
+  await page.getByLabel("Barcode", { exact: true }).fill("4006381333931");
+  await page.getByRole("button", { name: "Use" }).click();
+  await expect(page.getByRole("dialog", { name: "Unknown barcode" })).toBeVisible();
+  await page.getByRole("button", { name: "Create item with this barcode" }).click();
+  const form = page.getByRole("dialog", { name: "New item" });
+  await expect(form.getByLabel(/Barcode/)).toHaveValue("4006381333931");
+  await form.getByLabel("Name", { exact: true }).fill("Pencils");
+  await form.getByLabel("Category").selectOption({ label: "Tools" });
+  await form.getByLabel("Quantity", { exact: true }).fill("4");
+  await form.getByLabel(/Unit/).selectOption("box");
+  await form.getByLabel(/Pieces per box/).fill("12");
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("48 pcs")).toBeVisible();
+
+  await page.getByRole("button", { name: "Scan" }).click();
+  await page.getByLabel("Barcode", { exact: true }).fill("4006381333931");
+  await page.getByRole("button", { name: "Use" }).click();
+  const adj = page.getByRole("dialog", { name: "Pencils" });
+  await adj.getByRole("button", { name: "One more" }).click();
+  await adj.getByRole("button", { name: "Save +2" }).click();
+  await expect(page.getByText("72 pcs")).toBeVisible(); // 6 boxes x 12
+});
+
+test("variants are listed under their item", async ({ page }) => {
+  await signIn(page, ADMIN);
+  await page.goto("/inventory");
+  await page.getByRole("button", { name: "Add a variant of Hammer" }).click();
+  const form = page.getByRole("dialog", { name: "New variant" });
+  await expect(form.getByLabel("Name", { exact: true })).toHaveValue("Hammer");
+  await form.getByLabel(/Variant label/).fill("Red / 500 g");
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Red / 500 g")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Edit Hammer – Red / 500 g" })).toBeVisible();
+});
+
+test("teach the AI a new item with a box drawn on the photo", async ({ page }) => {
+  await signIn(page, ADMIN);
+  await page.goto("/teach");
+  await page.getByLabel("New item name").fill("Torque wrench");
+  await page.getByRole("button", { name: "Add item" }).click();
+  await expect(page.getByRole("heading", { name: "Torque wrench" })).toBeVisible();
+  await page.locator('input[type="file"][multiple]').setInputFiles([
+    { name: "a.png", mimeType: "image/png", buffer: PNG }, { name: "b.png", mimeType: "image/png", buffer: PNG }]);
+  await expect(page.getByRole("heading", { name: /Mark the torque wrench/ })).toBeVisible();
+  await page.getByRole("button", { name: "Save & next" }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Photos (2)" })).toBeVisible();
+  await expect(page.getByText("“torque wrench”")).toBeVisible();
+});
+
+test("the audit log records changes with before and after", async ({ page }) => {
+  await signIn(page, ADMIN);
+  await page.goto("/audit");
+  await expect(page.getByRole("heading", { name: "Audit log" })).toBeVisible();
+  await page.getByLabel("Action").selectOption("item");
+  const row = page.getByRole("row", { name: /Changed Hammer/ }).first();
+  await expect(row).toBeVisible();
+  await row.click();
+  await expect(page.getByRole("cell", { name: "quantity" }).first()).toBeVisible();
+  // the owner sees every organization's log
+  await signIn(page, OWNER);
+  await page.goto("/audit");
+  await page.getByLabel("Organization", { exact: true }).selectOption({ label: "E2E Shop" });
+  await expect(page.getByRole("cell", { name: "E2E Shop" }).first()).toBeVisible();
+});

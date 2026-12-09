@@ -1,5 +1,5 @@
 import {
-  BarChart3, Bell, Boxes, Building2, Camera, Check, ChevronDown, ChevronRight, History, LayoutDashboard, ListChecks, MapPin, Menu, Moon, MoreHorizontal,
+  BarChart3, Bell, Boxes, Building2, GraduationCap, ScrollText, Camera, Check, ChevronDown, ChevronRight, History, LayoutDashboard, ListChecks, MapPin, Menu, Moon, MoreHorizontal,
   LogOut, Plus, Radio, ScanSearch, Search, Settings, Sun, Tags, UserCog, Users, X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -28,7 +28,9 @@ const GROUPS: { title: string; items: NavItem[] }[] = [
   { title: "Management", items: [
     { to: "/categories", label: "Categories", icon: Tags, perm: "categories" },
     { to: "/locations", label: "Storage locations", icon: MapPin, perm: "locations" },
+    { to: "/teach", label: "Teach the AI", icon: GraduationCap, perm: "categories.teach" },
     { to: "/users", label: "Users & roles", icon: Users, admin: true },
+    { to: "/audit", label: "Audit log", icon: ScrollText, admin: true },
     { to: "/organizations", label: "Organizations", icon: Building2, owner: true },
   ] },
 ];
@@ -42,6 +44,7 @@ const OWNER_GROUPS: { title: string; items: NavItem[] }[] = [
   { title: "Platform", items: [
     { to: "/", label: "Platform overview", icon: LayoutDashboard },
     { to: "/organizations", label: "Organizations", icon: Building2 },
+    { to: "/audit", label: "Audit log", icon: ScrollText },
     { to: "/settings", label: "Platform settings", icon: Settings },
   ] },
 ];

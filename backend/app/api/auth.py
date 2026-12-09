@@ -21,6 +21,7 @@ from ..security import (
     throttle_reset,
 )
 from ..serializers import me_out
+from ..services import audit
 from ..services.image_service import ImageError, ImageService
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -33,11 +34,16 @@ def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
     user = db.scalar(select(User).where(User.email == email))
     if not user or not check_password(body.password, user.password_hash):
         throttle_fail(request, email)
+        if user:  # failed attempts on a real account are worth knowing about
+            audit.record(db, user, "user.login_failed", user, f"Failed sign-in for {email}", request=request,
+                         org_id=user.organization_id if user.role != "owner" else None)
         raise HTTPException(401, "Incorrect email or password")
     if not user.is_active:
         raise HTTPException(403, "Account is disabled. Please contact an administrator.")
     check_organization(user)
     throttle_reset(request, email)
+    audit.record(db, user, "user.login", user, f"{email} signed in", request=request,
+                 org_id=user.organization_id if user.role != "owner" else None)
     return TokenOut(access_token=create_token(user), user=me_out(user))
 
 

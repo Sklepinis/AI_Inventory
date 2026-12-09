@@ -82,6 +82,9 @@ def main(argv=None):
     except ConfigError as e:
         print(f"Config error: {e}")
         return 2
+    from . import app_source
+
+    app_source.extend_classes(cfg)  # classes learned from the app in an earlier download step
     print(
         f"== {args.step}: {cfg['name']} ({len(cfg['classes'])} classes, max {cfg['max_per_class']} images/class)"
     )

@@ -55,6 +55,45 @@ Items have a **cost price** and a **sale price**. Every stock change stores the 
 
 Money values are hidden for users without the *Prices* permission.
 
+## Items: barcodes, units and variants
+
+- **Barcode / SKU** per item (barcode unique per organization). **Scan** (Inventory page) reads EAN/UPC/Code 128/QR
+  with the camera in any browser (ZXing; iPhone included; needs HTTPS or localhost) or from a USB scanner / typing.
+  A known code opens a quick **+/− / set** dialog; an unknown code offers to create the item with it.
+- **Units**: pcs, box, pack, pair, set, kg, g, l, ml, m, plus *pieces per box/pack* (shown as "4 box · 48 pcs").
+- **Variants** (e.g. "Red / L", "500 ml"): their own stock row with own quantity, prices and barcode, linked to a base
+  item (one level). Listed under the base item; deleting the base keeps the variants.
+
+## Teaching the AI and learning from corrections
+
+- **Teach the AI** (menu): pick or create an item (category), add photos (upload or camera) and drag a box around
+  the item on each. About 20 photos from different angles / backgrounds is a good start.
+- Every **confirmed recognition** is also training data: the user's corrections (cup → bottle), removed boxes and
+  new categories become the right answers.
+- The platform owner sees how much each organization contributed (*Platform settings → Learning*) and trains with
+  `python -m training all --config training/configs/learn.yaml` (source `app`: reads the app's database; new items
+  become new classes, mixed with COCO examples of the same classes). The result is `models/learned.pt`.
+
+## Audit log
+
+Every change is recorded with who, when, from which IP and the values **before → after**: items (incl. prices and
+quick adjustments), categories, locations, users, access roles and permissions, settings, report customisation,
+recognition confirm/reject, teaching photos, organizations, the AI model, sign-ins and failed sign-ins.
+Organization admins see their organization's log (*Audit log*); the platform owner sees all of it, filterable per
+organization. Filter by action, person and date; export CSV/XLSX. Passwords are never stored.
+
+## Backups
+
+The `backup` service (docker-compose) makes a PostgreSQL dump and an archive of all uploaded photos every night
+(after `BACKUP_HOUR`, default 02:00 UTC) and on first start, into `./backups`, keeping `BACKUP_KEEP_DAYS` (14) days.
+
+```bash
+# restore a database dump (stops nothing; replaces the current data)
+docker compose exec -T db pg_restore -U inventory -d inventory --clean --if-exists < backups/db_YYYY-MM-DD_HHMM.dump
+# restore photos
+docker compose run --rm -v ./backups:/b api sh -c "tar -xzf /b/uploads_YYYY-MM-DD_HHMM.tar.gz -C /srv/uploads"
+```
+
 ## Architecture
 
 | Layer | Files |
@@ -128,7 +167,8 @@ be confirmed.
 
 ## Tests and code quality
 ```bash
-cd backend && pytest && ruff check .     # 41 tests using a fake detector (PyTorch not required)
+cd backend && pytest && ruff check .     # 48 tests using a fake detector (PyTorch not required)
+cd frontend && npm run e2e                # browser tests (Playwright, uses the installed Microsoft Edge)
 cd frontend && npm test && npm run build
 ```
 

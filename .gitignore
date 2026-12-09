@@ -21,3 +21,4 @@ backups/
 frontend/test-results/
 frontend/playwright-report/
 backend/e2e.db
+backend/e2e_uploads/

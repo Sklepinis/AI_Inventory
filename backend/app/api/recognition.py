@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 from typing import Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -21,6 +21,7 @@ from ..realtime import manager
 from ..schemas import ConfirmIn, ConfirmOut, OperationOut, RetryIn
 from ..security import current_user
 from ..serializers import item_out, op_out
+from ..services import audit
 from ..services.image_service import ImageError, ImageService
 from ..services.object_detector import ObjectDetector
 from ..services.recognition_service import RecognitionService
@@ -133,7 +134,7 @@ def get_operation(op_id: int, db: Session = Depends(get_db), _=Depends(_history_
 
 
 @router.post("/{op_id}/confirm", response_model=ConfirmOut)
-async def confirm(op_id: int, body: ConfirmIn, db: Session = Depends(get_db),
+async def confirm(op_id: int, body: ConfirmIn, request: Request, db: Session = Depends(get_db),
                   det: ObjectDetector = Depends(get_detector),
                   user: User = Depends(require("recognition.confirm", EDIT))):
     op = _get_op(db, op_id)
@@ -142,18 +143,23 @@ async def confirm(op_id: int, body: ConfirmIn, db: Session = Depends(get_db),
     except ValueError as e:
         raise HTTPException(409, str(e))
     await _notify(op, db)
+    fixes = sum(1 for c in body.corrections if c.category_id is not None or c.new_category_name or c.removed
+                or c.quantity is not None)
+    audit.record(db, user, "recognition.confirm", op,
+                 f"Confirmed recognition #{op.id} ({body.mode}, {fixes} correction(s))", request=request)
     return ConfirmOut(operation=op_out(op, _cats(db)),
                       low_stock=[item_out(i, can(user, "inventory.prices", VIEW)) for i in low])
 
 
 @router.post("/{op_id}/reject", response_model=OperationOut)
-async def reject(op_id: int, db: Session = Depends(get_db),
-                 det: ObjectDetector = Depends(get_detector), _=Depends(recognizer)):
+async def reject(op_id: int, request: Request, db: Session = Depends(get_db),
+                 det: ObjectDetector = Depends(get_detector), user: User = Depends(recognizer)):
     op = _get_op(db, op_id)
     if op.status not in (PENDING_REVIEW, FAILED):
         raise HTTPException(409, "This operation cannot be rejected")
     _service(db, det).reject(op)
     await _notify(op, db)
+    audit.record(db, user, "recognition.reject", op, f"Rejected recognition #{op.id}", request=request)
     return op_out(op, _cats(db))
 
 

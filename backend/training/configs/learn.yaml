@@ -1,0 +1,46 @@
+# Learn from what the organizations taught the app:
+#   - every confirmed recognition, with the users' corrections (cup -> bottle) and removed boxes
+#   - every 'Teach a new item' photo (new items become new classes)
+# plus COCO examples of the same classes, so the model does not forget what it knew.
+#
+#   python -m training all --config training/configs/learn.yaml
+#
+# The result is installed as models/learned.pt - switch to it in Platform settings -> AI model.
+
+name: learned
+data_dir: training_data
+max_per_class: 60                 # COCO examples per class (the app's own photos are always all used)
+
+classes: {}                       # discovered from the app (add_new_classes)
+
+sources:
+  app:
+    enabled: true
+    organizations: []             # [] = every organization
+    add_new_classes: true
+    mix_coco: true
+  coco:
+    enabled: true
+    split: val2017
+
+split: {val: 0.15, test: 0.10, seed: 42}
+
+train:
+  model: yolo11m.pt               # start from the model the app uses
+  epochs: 40
+  imgsz: 640
+  batch: 8
+  patience: 10
+  save_period: 10
+  device: auto
+  workers: 2
+  args:
+    freeze: 10                    # keep the pretrained backbone; small datasets learn gently
+    optimizer: AdamW
+    lr0: 0.0005
+    warmup_epochs: 1
+    cos_lr: true
+
+export:
+  install: true
+  formats: []

@@ -45,7 +45,9 @@ CATALOG: list[dict] = [
         ("recognition", "AI recognition report", "View; edit = customise its widgets"),
         ("team", "Team activity report", "View; edit = customise its widgets"),
     ]},
-    {"key": "categories", "label": "Categories", "max": EDIT, "views": []},
+    {"key": "categories", "label": "Categories", "max": EDIT, "views": [
+        ("teach", "Teach the AI new items", "Photograph an item and mark it so the AI can learn it"),
+    ]},
     {"key": "locations", "label": "Storage locations", "max": EDIT, "views": []},
     {"key": "settings", "label": "Settings", "max": EDIT, "views": [
         ("recognition", "Recognition settings", "Confidence threshold, filters"),

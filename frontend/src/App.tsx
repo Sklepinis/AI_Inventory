@@ -20,6 +20,8 @@ import RecognitionHistoryPage from "./pages/RecognitionHistoryPage";
 import RecognitionPage from "./pages/RecognitionPage";
 import ReportPage from "./pages/ReportPage";
 import ReportsPage from "./pages/ReportsPage";
+import AuditPage from "./pages/AuditPage";
+import TeachPage from "./pages/TeachPage";
 import SettingsPage from "./pages/SettingsPage";
 import UsersPage from "./pages/UsersPage";
 
@@ -60,6 +62,7 @@ function OwnerRoutes() {
         <Route path="organizations" element={<OrganizationsPage />} />
         <Route path="organizations/:id" element={<OrganizationDetailPage />} />
         <Route path="settings" element={<PlatformSettingsPage />} />
+        <Route path="audit" element={<AuditPage platform />} />
         <Route path="profile" element={<ProfilePage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
@@ -88,6 +91,8 @@ function Gate() {
           <Route path="locations" element={<Perm k="locations"><LocationsPage /></Perm>} />
           <Route path="profile" element={<ProfilePage />} />
           <Route path="users" element={<AdminOnly><UsersPage /></AdminOnly>} />
+          <Route path="audit" element={<AdminOnly><AuditPage /></AdminOnly>} />
+          <Route path="teach" element={<Perm k="categories.teach"><TeachPage /></Perm>} />
           <Route path="settings" element={<Perm k="settings"><SettingsPage /></Perm>} />
           <Route path="*" element={<p className="p-8 text-slate-500">Page not found.</p>} />
         </Route>

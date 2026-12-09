@@ -3,13 +3,14 @@
 from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..models import Report, User
 from ..permissions import EDIT, VIEW, can, require
+from ..services import audit
 from ..services import report_service as rs
 from ..services.export_service import ExportService
 
@@ -36,8 +37,14 @@ def _check(user: User, key: str, level: int = VIEW):
 
 
 def _out(r: Report, user: User) -> dict:
-    return {"key": r.key, "name": r.name, "description": r.description, "config": r.config,
-            "updated_at": r.updated_at, "can_edit": can(user, f"reports.{r.key}", EDIT)}
+    return {
+        "key": r.key,
+        "name": r.name,
+        "description": r.description,
+        "config": r.config,
+        "updated_at": r.updated_at,
+        "can_edit": can(user, f"reports.{r.key}", EDIT),
+    }
 
 
 def _ctx(db: Session, r: Report, user: User, days, date_from, date_to, category_id, location_id):
@@ -46,10 +53,13 @@ def _ctx(db: Session, r: Report, user: User, days, date_from, date_to, category_
         period = rs.make_period(days or cfg.get("days") or 30, date_from, date_to)
     except ValueError as e:
         raise HTTPException(422, str(e))
-    return rs.Ctx(db, period,
-                  category_id=category_id if category_id is not None else cfg.get("category_id"),
-                  location_id=location_id if location_id is not None else cfg.get("location_id"),
-                  prices=can(user, "inventory.prices", VIEW))
+    return rs.Ctx(
+        db,
+        period,
+        category_id=category_id if category_id is not None else cfg.get("category_id"),
+        location_id=location_id if location_id is not None else cfg.get("location_id"),
+        prices=can(user, "inventory.prices", VIEW),
+    )
 
 
 @router.get("")
@@ -70,9 +80,15 @@ def get_report(key: str, db: Session = Depends(get_db), user: User = Depends(req
 
 
 @router.put("/{key}")
-def save_report(key: str, name: str = Body(min_length=1, max_length=120),
-                description: str = Body("", max_length=300), config: dict = Body(...),
-                db: Session = Depends(get_db), user: User = Depends(require("reports"))):
+def save_report(
+    key: str,
+    request: Request,
+    name: str = Body(min_length=1, max_length=120),
+    description: str = Body("", max_length=300),
+    config: dict = Body(...),
+    db: Session = Depends(get_db),
+    user: User = Depends(require("reports")),
+):
     _check(user, key, EDIT)
     r = _report(db, key)
     try:
@@ -81,24 +97,41 @@ def save_report(key: str, name: str = Body(min_length=1, max_length=120),
         raise HTTPException(422, str(e))
     r.name, r.description = name.strip(), description.strip()
     db.commit()
+    audit.record(
+        db,
+        user,
+        "report.update",
+        r,
+        f"Customised report {r.name} ({len(r.config['widgets'])} widgets)",
+        request=request,
+    )
     return _out(r, user)
 
 
 @router.post("/{key}/reset")
-def reset_report(key: str, db: Session = Depends(get_db), user: User = Depends(require("reports"))):
+def reset_report(
+    key: str, request: Request, db: Session = Depends(get_db), user: User = Depends(require("reports"))
+):
     _check(user, key, EDIT)
     r = _report(db, key)
     r.name, r.description = rs.default_meta(key)
     r.config = rs.default_config(key)
     db.commit()
+    audit.record(db, user, "report.reset", r, f"Reset report {r.name} to its default layout", request=request)
     return _out(r, user)
 
 
 @router.get("/{key}/data")
-def report_data(key: str, days: int | None = Query(None, ge=1, le=1100),
-                date_from: datetime | None = None, date_to: datetime | None = None,
-                category_id: int | None = None, location_id: int | None = None,
-                db: Session = Depends(get_db), user: User = Depends(require("reports"))):
+def report_data(
+    key: str,
+    days: int | None = Query(None, ge=1, le=1100),
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+    category_id: int | None = None,
+    location_id: int | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require("reports")),
+):
     """Numbers for every widget. Query values override the report's saved filters."""
     _check(user, key)
     r = _report(db, key)
@@ -106,10 +139,17 @@ def report_data(key: str, days: int | None = Query(None, ge=1, le=1100),
 
 
 @router.post("/{key}/preview")
-def preview_report(key: str, config: dict = Body(...), days: int | None = Query(None, ge=1, le=1100),
-                   date_from: datetime | None = None, date_to: datetime | None = None,
-                   category_id: int | None = None, location_id: int | None = None,
-                   db: Session = Depends(get_db), user: User = Depends(require("reports"))):
+def preview_report(
+    key: str,
+    config: dict = Body(...),
+    days: int | None = Query(None, ge=1, le=1100),
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+    category_id: int | None = None,
+    location_id: int | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require("reports")),
+):
     """Numbers for an unsaved configuration (live preview while customising)."""
     _check(user, key, EDIT)
     r = _report(db, key)
@@ -121,21 +161,32 @@ def preview_report(key: str, config: dict = Body(...), days: int | None = Query(
 
 
 @router.get("/{key}/export")
-def export_report(key: str, format: Literal["csv", "xlsx"] = "xlsx",
-                        days: int | None = Query(None, ge=1, le=1100),
-                        date_from: datetime | None = None, date_to: datetime | None = None,
-                        category_id: int | None = None, location_id: int | None = None,
-                        db: Session = Depends(get_db), user: User = Depends(require("reports"))):
+def export_report(
+    key: str,
+    format: Literal["csv", "xlsx"] = "xlsx",
+    days: int | None = Query(None, ge=1, le=1100),
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+    category_id: int | None = None,
+    location_id: int | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require("reports")),
+):
     _check(user, key)
     r = _report(db, key)
-    sheets = rs.export_sheets(_ctx(db, r, user, days, date_from, date_to, category_id, location_id),
-                              r.config)
+    sheets = rs.export_sheets(_ctx(db, r, user, days, date_from, date_to, category_id, location_id), r.config)
     if not sheets:
         raise HTTPException(404, "Nothing to export")
     name = f"report_{key}"
     if format == "xlsx":
         xlsx = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        return Response(ExportService.sheets_to_xlsx(sheets), media_type=xlsx,
-                        headers={"Content-Disposition": f'attachment; filename="{name}.xlsx"'})
-    return Response(ExportService.sheets_to_csv(sheets), media_type="text/csv; charset=utf-8",
-                    headers={"Content-Disposition": f'attachment; filename="{name}.csv"'})
+        return Response(
+            ExportService.sheets_to_xlsx(sheets),
+            media_type=xlsx,
+            headers={"Content-Disposition": f'attachment; filename="{name}.xlsx"'},
+        )
+    return Response(
+        ExportService.sheets_to_csv(sheets),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{name}.csv"'},
+    )

@@ -29,6 +29,8 @@ DEFAULTS: dict = {
         },
         "objects365": {"enabled": False, "annotations": "", "images": ""},
         "local": {"enabled": False, "format": "yolo", "path": "", "images": ""},
+        # what the organizations taught the app (confirmed recognitions + 'Teach a new item' photos)
+        "app": {"enabled": False, "organizations": [], "add_new_classes": True, "mix_coco": True},
     },
     "split": {"val": 0.15, "test": 0.1, "seed": 42},
     "train": {
@@ -59,7 +61,7 @@ ENV = {
     "TRAIN_WORKERS": (("train", "workers"), int),
 }
 
-SOURCES = ("coco", "openimages", "objects365", "local")
+SOURCES = ("app", "coco", "openimages", "objects365", "local")
 
 
 class ConfigError(ValueError):
@@ -93,14 +95,17 @@ def load(path: str | Path | None = None, env: dict | None = None) -> dict:
 
 def validate_config(cfg: dict):
     classes = cfg.get("classes") or {}
-    if not classes:
-        raise ConfigError("No classes configured - list the object classes to train under 'classes:'")
     enabled = [s for s in SOURCES if cfg["sources"].get(s, {}).get("enabled")]
+    learns_classes = "app" in enabled and cfg["sources"]["app"].get("add_new_classes", True)
+    if not classes and not learns_classes:
+        raise ConfigError("No classes configured - list the object classes to train under 'classes:'")
     if not enabled:
         raise ConfigError(
             "No data source enabled - enable coco, openimages, objects365 or local under 'sources:'"
         )
     for name, names in classes.items():
+        if learns_classes and isinstance(names, dict):
+            continue  # app classes are matched by name
         if not isinstance(names, dict) or not any(names.get(s) for s in enabled):
             raise ConfigError(f"Class '{name}' has no source names for the enabled sources {enabled}")
     if cfg["max_per_class"] < 1:

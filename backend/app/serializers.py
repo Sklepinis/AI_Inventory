@@ -23,7 +23,7 @@ def me_out(u: User) -> MeOut:
     return MeOut(**_user_fields(u), permissions=effective(u))
 
 
-def item_out(i: InventoryItem, prices: bool = False) -> ItemOut:
+def item_out(i: InventoryItem, prices: bool = False, variants: int = 0) -> ItemOut:
     """prices=False hides cost/sale prices (users without the 'Prices' permission)."""
     return ItemOut(
         id=i.id, name=i.name, description=i.description, category_id=i.category_id,
@@ -33,6 +33,9 @@ def item_out(i: InventoryItem, prices: bool = False) -> ItemOut:
         low_stock=i.min_quantity > 0 and i.quantity < i.min_quantity,
         cost_price=(i.cost_price or 0) if prices else None,
         sale_price=(i.sale_price or 0) if prices else None,
+        barcode=i.barcode, sku=i.sku, unit=i.unit or "pcs", pack_size=i.pack_size,
+        variant_of_id=i.variant_of_id, variant_of_name=i.variant_of.name if i.variant_of else None,
+        variant_label=i.variant_label, display_name=i.display_name, variants=variants,
         image_url=f"/media/{i.image_path}" if i.image_path else None,
         created_at=i.created_at, updated_at=i.updated_at)
 

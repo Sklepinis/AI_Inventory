@@ -123,6 +123,8 @@
 @keyframes grow-y { from { transform: scaleY(0); } to { transform: scaleY(1); } }
 @keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 @keyframes slide-in { from { transform: translateX(-100%); } to { transform: none; } }
+@keyframes scan { 0%, 100% { top: 12%; } 50% { top: 86%; } }
+.scan-line { animation: scan 2.2s ease-in-out infinite; }
 @keyframes shimmer { from { background-position: -400px 0; } to { background-position: 400px 0; } }
 
 /* every page fades up when you navigate */

@@ -1,8 +1,9 @@
 """Platform owner console: monitor every organization (read-only numbers, computed per organization)."""
 
 from datetime import datetime
+from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -12,6 +13,7 @@ from ..deps import get_detector
 from ..models import (
     ADMIN,
     OWNER,
+    AuditLog,
     Category,
     InventoryTransaction,
     Organization,
@@ -20,11 +22,14 @@ from ..models import (
     StorageLocation,
     User,
 )
+from ..schemas import AuditPage
 from ..security import hash_password, owner_only
+from ..services import audit, training_service
 from ..services import report_service as rs
 from ..services.object_detector import ObjectDetector
 from ..services.runtime_settings import get_settings, save_settings
 from ..tenancy import set_org
+from . import audit as audit_api
 
 router = APIRouter(prefix="/api/platform", tags=["platform"], dependencies=[Depends(owner_only)])
 
@@ -227,7 +232,13 @@ class AdminIn(BaseModel):
 
 
 @router.post("/organizations/{oid}/admins", status_code=201)
-def add_admin(oid: int, body: AdminIn, db: Session = Depends(get_db)):
+def add_admin(
+    oid: int,
+    body: AdminIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    owner: User = Depends(owner_only),
+):
     """An extra administrator, e.g. when the organization's admin has left or is locked out."""
     if not db.get(Organization, oid):
         raise HTTPException(404, "Organization not found")
@@ -242,6 +253,15 @@ def add_admin(oid: int, body: AdminIn, db: Session = Depends(get_db)):
     )
     db.add(u)
     db.commit()
+    audit.record(
+        db,
+        owner,
+        "user.create",
+        u,
+        f"Platform owner added administrator {u.email}",
+        request=request,
+        org_id=oid,
+    )
     return {"id": u.id, "email": u.email, "name": u.name}
 
 
@@ -268,7 +288,112 @@ def model(db: Session = Depends(get_db), det: ObjectDetector = Depends(get_detec
 
 
 @router.put("/model")
-def set_model(body: ModelIn, db: Session = Depends(get_db), det: ObjectDetector = Depends(get_detector)):
+def set_model(
+    body: ModelIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    det: ObjectDetector = Depends(get_detector),
+    owner: User = Depends(owner_only),
+):
+    before = get_settings(db)["model_weights"]
     save_settings(db, {"model_weights": body.model_weights.strip()})
+    if before != body.model_weights.strip():
+        audit.record(
+            db,
+            owner,
+            "platform.model",
+            None,
+            f"AI model changed to {body.model_weights.strip()}",
+            {"model_weights": [before, body.model_weights.strip()]},
+            request,
+            entity_type="Platform",
+        )
     det.set_weights(body.model_weights.strip())
     return _model_out(db, det)
+
+
+@router.get("/audit", response_model=AuditPage)
+def platform_audit(
+    org_id: int | None = Query(None, description="0 = platform-level actions only"),
+    q: str | None = None,
+    action: str | None = None,
+    user: str | None = None,
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
+    db: Session = Depends(get_db),
+):
+    """The audit log of every organization (and of the platform owner's own actions)."""
+    return audit_api.page_of(
+        db, audit_api.filtered(_audit_scope(org_id), q, action, user, date_from, date_to), page, page_size
+    )
+
+
+@router.get("/audit/export")
+def platform_audit_export(
+    format: Literal["csv", "xlsx"] = "csv",
+    org_id: int | None = None,
+    q: str | None = None,
+    action: str | None = None,
+    user: str | None = None,
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+    db: Session = Depends(get_db),
+):
+    stmt = audit_api.filtered(_audit_scope(org_id), q, action, user, date_from, date_to)
+    return audit_api.file(audit_api.export_rows(db, stmt), format, "platform_audit_log")
+
+
+@router.get("/audit/filters")
+def platform_audit_filters(db: Session = Depends(get_db)):
+    return {
+        "actions": sorted(db.scalars(select(AuditLog.action).distinct())),
+        "users": sorted(u for u in db.scalars(select(AuditLog.user_name).distinct()) if u),
+    }
+
+
+def _audit_scope(org_id: int | None):
+    stmt = select(AuditLog)
+    if org_id == 0:
+        return stmt.where(AuditLog.organization_id.is_(None))
+    if org_id:
+        return stmt.where(AuditLog.organization_id == org_id)
+    return stmt
+
+
+@router.get("/training")
+def training_overview(db: Session = Depends(get_db)):
+    """How much each organization has taught the AI: corrected recognitions and 'teach' photos."""
+    rows, classes = [], {}
+    for org in db.scalars(select(Organization).order_by(Organization.name)):
+        set_org(db, org.id)
+        try:
+            st = training_service.stats(db)
+        finally:
+            set_org(db, None)
+        rows.append(
+            {
+                "id": org.id,
+                "name": org.name,
+                "images": st["images"],
+                "boxes": st["boxes"],
+                "corrected": st["corrected"],
+                "taught": st["taught"],
+                "classes": len(st["classes"]),
+            }
+        )
+        for c in st["classes"]:
+            agg = classes.setdefault(
+                c["name"], {"name": c["name"], "boxes": 0, "images": 0, "organizations": 0}
+            )
+            agg["boxes"] += c["boxes"]
+            agg["images"] += c["images"]
+            agg["organizations"] += 1
+    return {
+        "organizations": rows,
+        "classes": sorted(classes.values(), key=lambda c: -c["boxes"]),
+        "target": training_service.TARGET_PER_CLASS,
+        "minimum": training_service.MIN_PER_CLASS,
+        "command": "python -m training all --config training/configs/learn.yaml",
+    }

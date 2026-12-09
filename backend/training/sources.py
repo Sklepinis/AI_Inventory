@@ -332,8 +332,12 @@ def import_yolo(cfg: dict, log=print) -> list[dict]:
 
 
 def download_all(cfg: dict, log=print) -> dict[str, int]:
+    from . import app_source
+
     done = {}
     src = cfg["sources"]
+    if src.get("app", {}).get("enabled"):  # first: it may add classes the other sources then download
+        done["app"] = len(app_source.import_app(cfg, log))
     if src["coco"].get("enabled"):
         done["coco"] = len(download_coco(cfg, log))
     if src["openimages"].get("enabled"):
@@ -347,8 +351,13 @@ def download_all(cfg: dict, log=print) -> dict[str, int]:
 
 
 def manifests(cfg: dict) -> list[dict]:
+    from . import app_source
+
     root = data_dir(cfg) / "raw"
     out = []
+    if cfg["sources"].get("app", {}).get("enabled"):
+        app_source.extend_classes(cfg)  # classes found in the app are part of the dataset
+        out += app_source.manifest(cfg)
     if cfg["sources"]["coco"].get("enabled"):
         out += read_manifest(
             root / "coco" / f"manifest_{cfg['sources']['coco'].get('split', 'val2017')}.jsonl"

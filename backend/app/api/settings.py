@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from ..config import DEFAULT_MODEL
@@ -7,6 +7,7 @@ from ..deps import get_detector
 from ..models import OWNER, User
 from ..permissions import EDIT, require
 from ..schemas import ModelInfo, SettingsIO, SettingsOut
+from ..services import audit
 from ..services.object_detector import ObjectDetector
 from ..services.runtime_settings import get_settings, save_settings
 
@@ -30,15 +31,20 @@ def read(db: Session = Depends(get_db), det: ObjectDetector = Depends(get_detect
 
 
 @router.put("", response_model=SettingsOut)
-def write(body: SettingsIO, db: Session = Depends(get_db),
+def write(body: SettingsIO, request: Request, db: Session = Depends(get_db),
           det: ObjectDetector = Depends(get_detector),
           user: User = Depends(require("settings.recognition", EDIT))):
     """Recognition settings belong to the organization; the AI model is shared by the whole
     platform, so only the platform owner can change it."""
     data = body.model_dump()
+    before = get_settings(db)
     if data["model_weights"] != get_settings(db)["model_weights"]:
         if user.role != OWNER:
             raise HTTPException(403, "Only the platform owner can change the AI model")
         det.set_weights(data["model_weights"])
     save_settings(db, data)
+    changes = audit.diff(before, get_settings(db))
+    if changes:
+        audit.record(db, user, "settings.update", None, f"Changed recognition settings: {', '.join(changes)}",
+                     changes, request, entity_type="Settings")
     return _out(db, det)

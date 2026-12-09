@@ -4,8 +4,16 @@ export interface Item {
   location_id: number | null; location_name: string | null;
   quantity: number; min_quantity: number; low_stock: boolean;
   cost_price: number | null; sale_price: number | null; // null = prices hidden for this user
+  barcode: string | null; sku: string | null; unit: Unit; pack_size: number | null;
+  variant_of_id: number | null; variant_of_name: string | null; variant_label: string | null;
+  display_name: string; variants: number;
   image_url: string | null; created_at: string; updated_at: string;
 }
+export const UNITS = ["pcs", "box", "pack", "pair", "set", "kg", "g", "l", "ml", "m"] as const;
+export type Unit = typeof UNITS[number];
+export const UNIT_LABEL: Record<Unit, string> = {
+  pcs: "pieces", box: "boxes", pack: "packs", pair: "pairs", set: "sets", kg: "kg", g: "g", l: "litres", ml: "ml", m: "metres",
+};
 /** 0 = hidden, 1 = view, 2 = edit */
 export type Level = 0 | 1 | 2;
 export interface User {
@@ -133,3 +141,16 @@ export interface OrgDetail extends OrgSummary {
   counts: { categories: number; locations: number; roles: { name: string; users: number }[] };
   user_list: OrgUser[];
 }
+
+// ---- teaching, audit
+export interface TeachSample { id: number; category_id: number; image_url: string; bbox: number[]; width: number; height: number; created_at: string }
+export interface TeachOverview {
+  recommended: number; minimum: number; target: number;
+  categories: { id: number; name: string; label: string; samples: number }[];
+}
+export interface AuditEntry {
+  id: number; organization_id: number | null; organization_name: string | null; user_name: string;
+  action: string; entity_type: string; entity_id: number | null; summary: string;
+  changes: Record<string, [unknown, unknown]> | null; ip: string | null; created_at: string;
+}
+export interface AuditPageData { items: AuditEntry[]; total: number; page: number; page_size: number }

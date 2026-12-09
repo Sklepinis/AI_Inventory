@@ -9,6 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 
 from .api import (
+    audit,
     auth,
     catalog,
     history,
@@ -19,6 +20,7 @@ from .api import (
     recognition,
     reports,
     stats,
+    teach,
     training,
     users,
 )
@@ -94,7 +96,7 @@ app.include_router(platform.router)  # platform owner: monitoring every organiza
 protected = [Depends(current_user)]
 for r in (users.router, users.roles_router, users.catalog_router, inventory.router, catalog.router,
           recognition.router, history.router, monitoring.router, settings_api.router, stats.router,
-          training.router, reports.router):
+          training.router, reports.router, teach.router, audit.router):
     app.include_router(r, dependencies=protected)
 
 

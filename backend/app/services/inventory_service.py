@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session, joinedload
 
 from ..models import (
@@ -25,8 +25,11 @@ class InventoryService:
     def _query(self, q=None, category_id=None, location_id=None, low_stock=False):
         stmt = (select(InventoryItem).join(Category, InventoryItem.category_id == Category.id)
                 .options(joinedload(InventoryItem.category), joinedload(InventoryItem.location)))
-        if q:
-            stmt = stmt.where(func.lower(InventoryItem.name).contains(q.lower()))
+        if q:  # name, variant, barcode or SKU
+            ql = q.lower().strip()
+            stmt = stmt.where(or_(func.lower(InventoryItem.name).contains(ql),
+                                  func.lower(InventoryItem.variant_label).contains(ql),
+                                  InventoryItem.barcode == q.strip(), func.lower(InventoryItem.sku) == ql))
         if category_id:
             stmt = stmt.where(InventoryItem.category_id == category_id)
         if location_id:
@@ -43,7 +46,8 @@ class InventoryService:
             select(InventoryItem.id).where(*stmt._where_criteria).subquery()))
         col = SORTS.get(sort, InventoryItem.name)
         col = col.desc() if order == "desc" else col.asc()
-        items = self.db.scalars(stmt.order_by(col, InventoryItem.id).offset((page - 1) * page_size)
+        label = func.coalesce(InventoryItem.variant_label, "")
+        items = self.db.scalars(stmt.order_by(col, label, InventoryItem.id).offset((page - 1) * page_size)
                                 .limit(page_size)).unique().all()
         return items, total
 

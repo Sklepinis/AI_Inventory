@@ -1,6 +1,6 @@
 """Users and access roles of one organization (organization admins and the platform owner)."""
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -11,6 +11,7 @@ from ..permissions import catalog_out, clean
 from ..schemas import RoleIn, RoleOut, UserAdminUpdate, UserCreate, UserOut
 from ..security import admin_only, hash_password
 from ..serializers import user_out
+from ..services import audit
 from ..tenancy import get_org
 
 router = APIRouter(prefix="/api/users", tags=["users"])
@@ -47,26 +48,51 @@ def _default_role(db: Session) -> int | None:
 
 
 @router.post("", response_model=UserOut, status_code=201)
-def create_user(body: UserCreate, db: Session = Depends(get_db), _=Depends(admin_only)):
+def create_user(
+    body: UserCreate, request: Request, db: Session = Depends(get_db), admin: User = Depends(admin_only)
+):
     role_id = _role(db, body.role_id) if body.role_id is not None else _default_role(db)
-    u = User(email=body.email.lower(), name=body.name.strip(), role=body.role,
-             password_hash=hash_password(body.password), organization_id=get_org(db),
-             role_id=role_id if body.role == USER else None,
-             permission_overrides=clean(body.permission_overrides) if body.role == USER else None)
+    u = User(
+        email=body.email.lower(),
+        name=body.name.strip(),
+        role=body.role,
+        password_hash=hash_password(body.password),
+        organization_id=get_org(db),
+        role_id=role_id if body.role == USER else None,
+        permission_overrides=clean(body.permission_overrides) if body.role == USER else None,
+    )
     db.add(u)
     try:
         db.commit()
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, "This email is already in use")
+    audit.record(
+        db,
+        admin,
+        "user.create",
+        u,
+        f"Created user {u.email} ({u.role}{', ' + u.access_role.name if u.access_role else ''})",
+        request=request,
+    )
     return user_out(u)
 
 
+USER_FIELDS = ("name", "email", "role", "is_active", "role_id", "permission_overrides")
+
+
 @router.put("/{uid}", response_model=UserOut)
-def update_user(uid: int, body: UserAdminUpdate, db: Session = Depends(get_db),
-                admin: User = Depends(admin_only)):
+def update_user(
+    uid: int,
+    body: UserAdminUpdate,
+    request: Request,
+    db: Session = Depends(get_db),
+    admin: User = Depends(admin_only),
+):
     u = _get_user(db, uid)
     data = body.model_dump(exclude_unset=True)
+    before = audit.snapshot(u, USER_FIELDS)
+    password_reset = bool(data.get("password"))
     if u.id == admin.id and (data.get("role", u.role) != ADMIN or data.get("is_active") is False):
         raise HTTPException(409, "You cannot remove your own admin rights or disable your own account")
     if "password" in data:
@@ -89,14 +115,20 @@ def update_user(uid: int, body: UserAdminUpdate, db: Session = Depends(get_db),
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, "This email is already in use")
+    changes = audit.diff(before, audit.snapshot(u, USER_FIELDS))
+    if password_reset:
+        changes["password"] = ["•••", "•••"]
+    if changes:
+        audit.record(
+            db, admin, "user.update", u, f"Changed user {u.email}: {', '.join(changes)}", changes, request
+        )
     return user_out(u)
 
 
 # ---- access roles ----
 def _role_out(db: Session, r: Role) -> RoleOut:
     n = db.scalar(select(func.count(User.id)).where(User.role_id == r.id)) or 0
-    return RoleOut(id=r.id, name=r.name, description=r.description,
-                   permissions=clean(r.permissions), users=n)
+    return RoleOut(id=r.id, name=r.name, description=r.description, permissions=clean(r.permissions), users=n)
 
 
 def _get_role(db: Session, rid: int) -> Role:
@@ -112,7 +144,9 @@ def list_roles(db: Session = Depends(get_db), _=Depends(admin_only)):
 
 
 @roles_router.post("", response_model=RoleOut, status_code=201)
-def create_role(body: RoleIn, db: Session = Depends(get_db), _=Depends(admin_only)):
+def create_role(
+    body: RoleIn, request: Request, db: Session = Depends(get_db), admin: User = Depends(admin_only)
+):
     r = Role(name=body.name.strip(), description=body.description, permissions=clean(body.permissions))
     db.add(r)
     try:
@@ -120,29 +154,69 @@ def create_role(body: RoleIn, db: Session = Depends(get_db), _=Depends(admin_onl
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, "An access role with this name already exists")
+    audit.record(
+        db,
+        admin,
+        "role.create",
+        r,
+        f"Created access role {r.name}",
+        {"permissions": [None, r.permissions]},
+        request,
+    )
     return _role_out(db, r)
 
 
 @roles_router.put("/{rid}", response_model=RoleOut)
-def update_role(rid: int, body: RoleIn, db: Session = Depends(get_db), _=Depends(admin_only)):
+def update_role(
+    rid: int, body: RoleIn, request: Request, db: Session = Depends(get_db), admin: User = Depends(admin_only)
+):
     r = _get_role(db, rid)
+    before = audit.snapshot(r, ("name", "description", "permissions"))
     r.name, r.description, r.permissions = body.name.strip(), body.description, clean(body.permissions)
     try:
         db.commit()
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, "An access role with this name already exists")
+    old_p, new_p = before.pop("permissions") or {}, r.permissions or {}
+    changes = audit.diff(before, audit.snapshot(r, ("name", "description")))
+    changes |= {
+        f"permission {k}": [old_p.get(k), new_p.get(k)]
+        for k in sorted(set(old_p) | set(new_p))
+        if old_p.get(k) != new_p.get(k)
+    }
+    if changes:
+        audit.record(
+            db,
+            admin,
+            "role.update",
+            r,
+            f"Changed access role {r.name} ({len(changes)} change(s))",
+            changes,
+            request,
+        )
     return _role_out(db, r)
 
 
 @roles_router.delete("/{rid}", status_code=204)
-def delete_role(rid: int, db: Session = Depends(get_db), _=Depends(admin_only)):
+def delete_role(rid: int, request: Request, db: Session = Depends(get_db), admin: User = Depends(admin_only)):
     r = _get_role(db, rid)
     n = db.scalar(select(func.count(User.id)).where(User.role_id == r.id)) or 0
     if n:
         raise HTTPException(409, f"This role is assigned to {n} user(s) - give them another role first")
+    name = r.name
     db.delete(r)
     db.commit()
+    audit.record(
+        db,
+        admin,
+        "role.delete",
+        None,
+        f"Deleted access role {name}",
+        request=request,
+        entity_type="Role",
+        entity_id=rid,
+    )
 
 
 @catalog_router.get("/catalog")
