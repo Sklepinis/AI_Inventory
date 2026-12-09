@@ -15,7 +15,7 @@ export function useTheme() {
   const [theme, setTheme] = useState<Theme>(initial);
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#0b1020" : "#eef2f9");
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#0e0e11" : "#e8e8eb");
     try { localStorage.setItem(KEY, theme); } catch { /* ignoruojama */ }
   }, [theme]);
   const toggle = useCallback(() => setTheme((t) => (t === "dark" ? "light" : "dark")), []);

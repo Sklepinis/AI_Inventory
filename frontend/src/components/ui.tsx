@@ -52,10 +52,10 @@ export function Modal({ title, onClose, children, wide }: {
     return () => window.removeEventListener("keydown", h);
   }, [onClose]);
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+    <div className="anim-fade fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-0 backdrop-blur-sm sm:items-center sm:p-4"
          onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div role="dialog" aria-modal aria-label={title}
-           className={`card max-h-[92vh] w-full overflow-y-auto rounded-b-none p-6 shadow-pop sm:rounded-b-2xl ${wide ? "max-w-4xl" : "max-w-lg"}`}>
+           className={`anim-zoom card max-h-[92vh] w-full overflow-y-auto rounded-b-none p-6 shadow-pop sm:rounded-b-2xl ${wide ? "max-w-4xl" : "max-w-lg"}`}>
         <div className="mb-4 flex items-center justify-between">
           <h2>{title}</h2>
           <button className="btn btn-ghost !p-1" onClick={onClose} aria-label="Close"><X className="h-5 w-5" /></button>

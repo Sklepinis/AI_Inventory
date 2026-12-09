@@ -1,3 +1,4 @@
+import { useAuth } from "../hooks/useAuth";
 import { Download } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Empty, ErrorBanner, PageHeader } from "../components/ui";
@@ -5,6 +6,7 @@ import { downloadFile, errMsg, fmtDate, http } from "../services/api";
 import { Item, Transaction } from "../types";
 
 export default function InventoryHistoryPage() {
+  const canExport = useAuth().can("inventory_history.export");
   const [rows, setRows] = useState<Transaction[]>([]);
   const [items, setItems] = useState<Item[]>([]);
   const [itemId, setItemId] = useState("");
@@ -32,8 +34,8 @@ export default function InventoryHistoryPage() {
     <>
       <PageHeader title="Inventory history" subtitle="All quantity changes. History entries cannot be edited."
         actions={<>
-          <button className="btn" onClick={() => exp("csv")}><Download className="h-4 w-4" /> CSV</button>
-          <button className="btn" onClick={() => exp("xlsx")}><Download className="h-4 w-4" /> XLSX</button>
+          {canExport && <button className="btn" onClick={() => exp("csv")}><Download className="h-4 w-4" /> CSV</button>}
+          {canExport && <button className="btn" onClick={() => exp("xlsx")}><Download className="h-4 w-4" /> XLSX</button>}
         </>} />
       <ErrorBanner message={error} />
       <div className="card mb-4 grid gap-3 p-3 sm:grid-cols-2 lg:grid-cols-4">

@@ -1,14 +1,14 @@
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Empty, ErrorBanner, Field, Modal, PageHeader } from "../components/ui";
-import { useAuth } from "../hooks/useAuth";
+import { EDIT, useAuth } from "../hooks/useAuth";
 import { useCatalog } from "../hooks/useCatalog";
 import { errMsg, http } from "../services/api";
 import { Location } from "../types";
 
 export default function LocationsPage() {
   const { locations, reload } = useCatalog();
-  const { isAdmin } = useAuth();
+  const isAdmin = useAuth().can("locations", EDIT); // may edit
   const [edit, setEdit] = useState<Location | "new" | null>(null);
   const [del, setDel] = useState<Location | null>(null);
   const [error, setError] = useState("");

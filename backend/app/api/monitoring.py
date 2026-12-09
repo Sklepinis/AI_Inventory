@@ -6,16 +6,19 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..models import Category, MonitoringConfiguration, RecognitionOperation
+from ..permissions import EDIT, VIEW, require
 from ..schemas import MonitoringConfigIn, MonitoringOut
 from ..serializers import op_out
 
 router = APIRouter(prefix="/api/monitoring", tags=["monitoring"])
+viewer, editor = require("monitoring", VIEW), require("monitoring", EDIT)
 
 
 def get_config(db: Session) -> MonitoringConfiguration:
-    cfg = db.get(MonitoringConfiguration, 1)
+    """The monitoring configuration of the session's organization (created on first use)."""
+    cfg = db.scalar(select(MonitoringConfiguration).order_by(MonitoringConfiguration.id))
     if cfg is None:
-        cfg = MonitoringConfiguration(id=1)
+        cfg = MonitoringConfiguration()
         db.add(cfg)
         db.commit()
     return cfg
@@ -31,12 +34,12 @@ def _out(db: Session, cfg: MonitoringConfiguration) -> MonitoringOut:
 
 
 @router.get("", response_model=MonitoringOut)
-def read(db: Session = Depends(get_db)):
+def read(db: Session = Depends(get_db), _=Depends(viewer)):
     return _out(db, get_config(db))
 
 
 @router.post("/start", response_model=MonitoringOut)
-def start(db: Session = Depends(get_db)):
+def start(db: Session = Depends(get_db), _=Depends(editor)):
     cfg = get_config(db)
     cfg.enabled, cfg.started_at = True, datetime.now(UTC)
     db.commit()
@@ -44,7 +47,7 @@ def start(db: Session = Depends(get_db)):
 
 
 @router.post("/stop", response_model=MonitoringOut)
-def stop(db: Session = Depends(get_db)):
+def stop(db: Session = Depends(get_db), _=Depends(editor)):
     cfg = get_config(db)
     cfg.enabled = False
     db.commit()
@@ -52,7 +55,7 @@ def stop(db: Session = Depends(get_db)):
 
 
 @router.put("/configuration", response_model=MonitoringOut)
-def configure(body: MonitoringConfigIn, db: Session = Depends(get_db)):
+def configure(body: MonitoringConfigIn, db: Session = Depends(get_db), _=Depends(editor)):
     cfg = get_config(db)
     cfg.interval_minutes = body.interval_minutes
     db.commit()

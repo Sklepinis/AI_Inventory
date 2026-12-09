@@ -1,32 +1,49 @@
 from .models import Category, InventoryItem, InventoryTransaction, RecognitionOperation, User
-from .schemas import DetectionOut, ItemOut, OperationOut, TransactionOut, UserOut
+from .permissions import effective
+from .schemas import DetectionOut, ItemOut, MeOut, OperationOut, TransactionOut, UserOut
 
 UNKNOWN_LABEL = "Unknown"  # low-confidence detections are never given an invented label
 
 
+def _user_fields(u: User) -> dict:
+    return dict(id=u.id, email=u.email, name=u.name, role=u.role, is_active=u.is_active,
+                avatar_url=f"/media/{u.avatar_path}" if u.avatar_path else None,
+                created_at=u.created_at, organization_id=u.organization_id,
+                organization_name=u.organization.name if u.organization else None,
+                role_id=u.role_id, role_name=u.access_role.name if u.access_role else None,
+                permission_overrides=u.permission_overrides or {})
+
+
 def user_out(u: User) -> UserOut:
-    return UserOut(id=u.id, email=u.email, name=u.name, role=u.role, is_active=u.is_active,
-                   avatar_url=f"/media/{u.avatar_path}" if u.avatar_path else None,
-                   created_at=u.created_at)
+    return UserOut(**_user_fields(u))
 
 
-def item_out(i: InventoryItem) -> ItemOut:
+def me_out(u: User) -> MeOut:
+    """The signed-in user, with the effective level of every tab and view."""
+    return MeOut(**_user_fields(u), permissions=effective(u))
+
+
+def item_out(i: InventoryItem, prices: bool = False) -> ItemOut:
+    """prices=False hides cost/sale prices (users without the 'Prices' permission)."""
     return ItemOut(
         id=i.id, name=i.name, description=i.description, category_id=i.category_id,
         category_name=i.category.name, location_id=i.location_id,
         location_name=i.location.name if i.location else None,
         quantity=i.quantity, min_quantity=i.min_quantity,
         low_stock=i.min_quantity > 0 and i.quantity < i.min_quantity,
+        cost_price=(i.cost_price or 0) if prices else None,
+        sale_price=(i.sale_price or 0) if prices else None,
         image_url=f"/media/{i.image_path}" if i.image_path else None,
         created_at=i.created_at, updated_at=i.updated_at)
 
 
-def tx_out(c: InventoryTransaction) -> TransactionOut:
+def tx_out(c: InventoryTransaction, prices: bool = False) -> TransactionOut:
     return TransactionOut(
         id=c.id, item_id=c.item_id, item_name=c.item_name, old_quantity=c.old_quantity,
         new_quantity=c.new_quantity, difference=c.difference, op_type=c.op_type,
         reason=c.reason, operation_id=c.operation_id,
-        user_name=(c.user.name or c.user.email) if c.user else None, created_at=c.created_at)
+        user_name=(c.user.name or c.user.email) if c.user else None,
+        unit_price=c.unit_price if prices else None, created_at=c.created_at)
 
 
 def op_out(op: RecognitionOperation, cats: dict[int, Category]) -> OperationOut:

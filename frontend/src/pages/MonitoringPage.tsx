@@ -1,3 +1,5 @@
+import { Slider } from "../components/controls";
+import { EDIT, useAuth } from "../hooks/useAuth";
 import { Camera, Pause, Play, Square, Radio, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -22,6 +24,7 @@ function Countdown({ to }: { to: number | null }) {
 }
 
 export default function MonitoringPage() {
+  const canRun = useAuth().can("monitoring", EDIT);
   const m = useMonitor();
   const video = useRef<HTMLVideoElement>(null);
   const [ops, setOps] = useState<Operation[]>([]);
@@ -59,7 +62,8 @@ export default function MonitoringPage() {
             {m.state === "running" && <span className="absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-full bg-red-600 px-2.5 py-1 text-xs font-medium text-white"><Radio className="h-3 w-3 animate-pulse" /> MONITORING</span>}
           </div>
           <div className="flex flex-wrap items-center gap-2 p-4">
-            {!active && <button className="btn btn-primary" onClick={m.start}><Play className="h-4 w-4" /> Start monitoring</button>}
+            {!canRun && <span className="text-sm text-slate-500">You can see monitoring results; starting it is not part of your access role.</span>}
+            {!active && canRun && <button className="btn btn-primary" onClick={m.start}><Play className="h-4 w-4" /> Start monitoring</button>}
             {m.state === "running" && <button className="btn" onClick={m.pause}><Pause className="h-4 w-4" /> Pause</button>}
             {m.state === "paused" && <button className="btn btn-primary" onClick={m.resume}><Play className="h-4 w-4" /> Resume</button>}
             {active && <button className="btn" onClick={m.stop}><Square className="h-4 w-4" /> Stop</button>}
@@ -70,12 +74,8 @@ export default function MonitoringPage() {
         <div className="space-y-4">
           <div className="card space-y-4 p-4">
             <div className="flex items-center justify-between"><h2>Status</h2><span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${cls}`}>{label}</span></div>
-            <label className="block">
-              <span className="label">Capture interval: {m.intervalMin} min</span>
-              <input type="range" min={1} max={60} value={m.intervalMin} className="w-full accent-emerald-600"
-                     onChange={(e) => m.setIntervalMin(Number(e.target.value))} />
-              <div className="flex justify-between text-xs text-slate-400"><span>1 min</span><span>60 min</span></div>
-            </label>
+            <Slider label="Capture interval" value={m.intervalMin} min={1} max={60} onChange={m.setIntervalMin} disabled={!canRun}
+                    format={(v) => `every ${v} min`} marks={[[1, "1 min"], [30, "30"], [60, "60 min"]]} />
             <dl className="grid grid-cols-2 gap-3 text-sm">
               <div><dt className="text-slate-500">Next frame in</dt><dd className="font-semibold"><Countdown to={m.nextAt} /></dd></div>
               <div><dt className="text-slate-500">Frames this session</dt><dd className="font-semibold">{m.captures}</dd></div>

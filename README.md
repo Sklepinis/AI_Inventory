@@ -10,22 +10,50 @@ frontend/  React + TypeScript + Vite + Tailwind CSS + React Router + Lucide + Ax
 docker-compose.yml   PostgreSQL 16 + API + nginx (HTTPS)
 ```
 
-## Users and roles
+## Organizations, users and permissions
 
 Sign-in with email and password (JWT; passwords hashed with bcrypt; 8 failed attempts block that email for 5 minutes).
-The initial administrator is created in an empty database from `ADMIN_EMAIL` / `ADMIN_PASSWORD` (`.env`); `SECRET_KEY` is required.
+The platform owner is created in an empty database from `ADMIN_EMAIL` / `ADMIN_PASSWORD` (`.env`); `SECRET_KEY` is required.
 
-| Action | User | Administrator |
-|---|---|---|
-| Recognition, monitoring, history, export | yes | yes |
-| Create and edit inventory items | yes | yes |
-| Delete inventory items | - | yes |
-| Categories and storage locations (create/edit/delete) | view only | yes |
-| Settings and AI model | - | yes |
-| User management (create, roles, disable, password reset) | - | yes |
+**Hierarchy: platform owner -> organization administrators -> users.**
 
-Every user can change their own name, email, profile photo and password (top left of the sidebar -> profile card).
-History and the recognition list show who performed each action. Profile photos are served under a random file name.
+| Account | Can |
+|---|---|
+| Platform owner | a separate **platform console** instead of the organization pages: platform overview (totals, trends, every organization compared, *needs attention* list), a monitoring page per organization (KPIs, charts, users, latest activity, low stock), create / rename / disable organizations, add administrators, change the AI model (shared by all organizations) |
+| Organization administrator | everything inside their organization, including users and access roles |
+| User | what their **access role** allows, plus personal exceptions |
+
+**Isolation.** Every inventory record (items, categories, locations, recognitions, history, monitoring, reports,
+roles) belongs to one organization. Once a request is signed in, every database query is filtered to that
+organization automatically (`app/tenancy.py`, SQLAlchemy loader criteria), so a page cannot forget the filter;
+live WebSocket updates only reach the same organization. Names (e.g. categories) are unique per organization.
+
+**Permissions per tab and view.** Every tab and view (`app/permissions.py`) has a level: *Hidden*, *View* or *Edit*.
+Examples of views: overview cards/charts/activity/low-stock, inventory prices, item deletion, exports, camera
+capture, confirming recognitions, each of the six reports, recognition and training settings. A view that is not
+set follows its tab and can never exceed it. Access roles (Users & roles -> Access roles) hold the levels;
+new organizations start with *Manager*, *Staff* and *Viewer*; a user can also have personal exceptions.
+The server enforces every level (403); the interface hides what is not allowed.
+
+Every user can change their own name, email, profile photo and password (profile menu, top right).
+History and the recognition list show who performed each action.
+
+## Prices, sales and reports
+
+Items have a **cost price** and a **sale price**. Every stock change stores the prices of that moment, and every
+**stock decrease counts as a sale** (units x sale price; profit = units x (sale - cost)).
+
+**Reports** (menu -> Reports): six reports per organization - *Inventory overview*, *Sales*, *Stock movements*,
+*Low stock & reorder*, *AI recognition*, *Team activity*. Each is a grid of widgets:
+
+- 55 metrics (stock value, revenue, profit, margin, units sold, movements, shortfall, recognition rate, ...)
+- displays: KPI number with the change against the previous period, line, bars, donut, table
+- filters: last 7 / 30 / 90 / 365 days or a date range, category, storage location
+- **Customise**: add any metric to any report, change display, width and title, reorder, remove, rename the
+  report (live preview), save the filters as defaults, or reset to the default layout
+- export to Excel (one sheet per widget) or CSV, print / save as PDF
+
+Money values are hidden for users without the *Prices* permission.
 
 ## Architecture
 
@@ -100,13 +128,15 @@ be confirmed.
 
 ## Tests and code quality
 ```bash
-cd backend && pytest && ruff check .     # 33 tests using a fake detector (PyTorch not required)
+cd backend && pytest && ruff check .     # 41 tests using a fake detector (PyTorch not required)
 cd frontend && npm test && npm run build
 ```
 
 ## API summary
 
-`/api/auth/login|me|me/password|me/avatar` - `/api/users` (admin) -
+`/api/auth/login|me|me/password|me/avatar` - `/api/users`, `/api/roles`, `/api/permissions/catalog` (admin) -
+`/api/organizations` (owner: CRUD) - `/api/platform/overview|model`, `/api/platform/organizations/{id}[/admins]` (owner) -
+`/api/reports`, `/api/reports/metrics`, `/api/reports/{key}` (GET/PUT), `/{key}/data|preview|export|reset` -
 `/api/inventory` (GET, POST, GET/PUT/DELETE `/{id}`, `/low-stock`, `/{id}/image`) -
 `/api/recognition/upload|camera` (202), `GET /api/recognition[/{id}]`, `/{id}/confirm|reject|retry` -
 `/api/categories`, `/api/locations` (CRUD) - `/api/history[/{id}]` -

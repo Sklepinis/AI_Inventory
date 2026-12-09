@@ -336,9 +336,14 @@ def test_profile_edit_password_and_avatar(client):
 
 
 def test_admin_user_management_guards(client):
-    users = client.get("/api/users").json()
-    admin = next(x for x in users if x["role"] == "admin")
+    # an organization administrator (the seeded account is the platform owner)
+    assert client.post("/api/users", json={"email": "boss@example.com", "name": "Boss",
+                                           "password": "boss-password-1", "role": "admin"}).status_code == 201
+    boss = as_user(client, "boss@example.com", "boss-password-1")
+    users = boss.get("/api/users").json()
+    admin = next(x for x in users if x["email"] == "boss@example.com")
     jonas = next(x for x in users if x["email"] == "jonas.p@example.com")
+    client = boss
     # an administrator cannot demote or disable themselves
     assert client.put(f"/api/users/{admin['id']}", json={"role": "user"}).status_code == 409
     assert client.put(f"/api/users/{admin['id']}", json={"is_active": False}).status_code == 409

@@ -2,6 +2,7 @@ import { Camera, FlipHorizontal, ImagePlus, Loader2, ScanSearch, Trash2, UploadC
 import { useEffect, useRef, useState } from "react";
 import ReviewPanel from "../components/ReviewPanel";
 import { ErrorBanner, PageHeader } from "../components/ui";
+import { EDIT, useAuth } from "../hooks/useAuth";
 import { useCamera } from "../hooks/useCamera";
 import { useCatalog } from "../hooks/useCatalog";
 import { useTrackedOperation } from "../hooks/useTrackedOperation";
@@ -29,6 +30,7 @@ export default function RecognitionPage() {
   const [lowStock, setLowStock] = useState<Item[]>([]);
   const input = useRef<HTMLInputElement>(null);
   const cam = useCamera();
+  const canCamera = useAuth().can("recognition.camera", EDIT);
   const [focus, setFocus] = useState<"all" | "single">("all");
   const [knownOnly, setKnownOnly] = useState(true);
 
@@ -81,10 +83,10 @@ export default function RecognitionPage() {
       <ErrorBanner message={error} onClose={() => setError("")} />
 
       <div className="card mb-6 p-4">
-        <div className="mb-4 inline-flex rounded-lg bg-slate-100 p-1 text-sm" role="tablist">
-          {([["upload", "Upload a photo", ImagePlus], ["camera", "Use the camera", Camera]] as const).map(([k, label, Icon]) => (
+        <div className="mb-4 inline-flex rounded-full bg-slate-100 p-1 text-sm" role="tablist">
+          {([["upload", "Upload a photo", ImagePlus], ["camera", "Use the camera", Camera]] as const).filter(([k]) => k !== "camera" || canCamera).map(([k, label, Icon]) => (
             <button key={k} role="tab" aria-selected={tab === k}
-                    className={`inline-flex items-center gap-2 rounded-md px-3 py-1.5 font-medium ${tab === k ? "bg-white shadow-sm" : "text-slate-500"}`}
+                    className={`inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 font-medium transition ${tab === k ? "bg-white shadow-sm" : "text-slate-500"}`}
                     onClick={() => { setTab(k); if (k === "upload") cam.stop(); }}>
               <Icon className="h-4 w-4" /> {label}
             </button>

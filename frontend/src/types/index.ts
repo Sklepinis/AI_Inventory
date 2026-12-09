@@ -3,11 +3,27 @@ export interface Item {
   category_id: number; category_name: string;
   location_id: number | null; location_name: string | null;
   quantity: number; min_quantity: number; low_stock: boolean;
+  cost_price: number | null; sale_price: number | null; // null = prices hidden for this user
   image_url: string | null; created_at: string; updated_at: string;
 }
+/** 0 = hidden, 1 = view, 2 = edit */
+export type Level = 0 | 1 | 2;
 export interface User {
-  id: number; email: string; name: string; role: "admin" | "user";
+  id: number; email: string; name: string; role: "owner" | "admin" | "user";
   is_active: boolean; avatar_url: string | null; created_at: string;
+  organization_id: number | null; organization_name: string | null;
+  role_id: number | null; role_name: string | null;
+  permission_overrides: Record<string, Level>;
+}
+export interface Me extends User { permissions: Record<string, Level> }
+export interface AccessRole {
+  id: number; name: string; description: string; permissions: Record<string, Level>; users: number;
+}
+export interface PermissionView { key: string; label: string; description: string; max: Level }
+export interface PermissionTab { key: string; label: string; max: Level; views: PermissionView[] }
+export interface Organization {
+  id: number; name: string; is_active: boolean; created_at: string;
+  users: number; admins: string[]; items: number;
 }
 export interface ItemPage { items: Item[]; total: number; page: number; page_size: number }
 export interface Category {
@@ -29,15 +45,18 @@ export interface Operation {
 export interface Transaction {
   id: number; item_id: number | null; item_name: string; old_quantity: number;
   new_quantity: number; difference: number; op_type: "recognition" | "manual";
-  reason: string; operation_id: number | null; user_name: string | null; created_at: string;
+  reason: string; operation_id: number | null; user_name: string | null;
+  unit_price: number | null; created_at: string;
 }
+/** Sections the user may not see come back as null. */
 export interface Stats {
-  items_total: number; units_total: number; categories_total: number; locations_total: number;
-  operations: Partial<Record<OpStatus, number>>; low_stock: Item[];
-  recent_changes: Transaction[]; recent_operations: Operation[];
-  changes_series: { date: string; changes: number; net: number }[];
-  by_category: { name: string; units: number }[];
-  by_location: { name: string; units: number }[];
+  items_total: number | null; units_total: number | null; categories_total: number | null;
+  locations_total: number | null; stock_value: number | null;
+  operations: Partial<Record<OpStatus, number>> | null; low_stock: Item[] | null;
+  recent_changes: Transaction[] | null; recent_operations: Operation[] | null;
+  changes_series: { date: string; changes: number; net: number }[] | null;
+  by_category: { name: string; units: number }[] | null;
+  by_location: { name: string; units: number }[] | null;
 }
 export interface TrainingStats {
   images: number; boxes: number; corrected: number; target: number; minimum: number; ready: boolean;
@@ -56,3 +75,61 @@ export interface Correction {
   detection_id: number; category_id?: number | null; quantity?: number; removed?: boolean;
 }
 export interface RetryOptions { focus?: "all" | "single"; known_only?: boolean }
+
+// ---- reports
+export type WidgetType = "kpi" | "line" | "bar" | "donut" | "table";
+export type WidgetSize = "sm" | "third" | "md" | "lg" | "full";
+export interface Widget { id: string; metric: string; type: WidgetType; size: WidgetSize; title: string | null }
+export interface ReportConfig {
+  widgets: Widget[]; days: number; category_id: number | null; location_id: number | null;
+}
+export interface Report {
+  key: string; name: string; description: string; config: ReportConfig; updated_at: string; can_edit: boolean;
+}
+export interface Metric {
+  key: string; label: string; kind: "kpi" | "series" | "breakdown" | "table"; group: string;
+  format: "number" | "money" | "percent"; types: WidgetType[]; money: boolean;
+  description: string; formula: string;
+}
+/** the numbers a KPI was computed from (shown in its explanation) */
+export interface CalcPart { label: string; value: number; format: "number" | "money" | "percent" }
+export type WidgetData =
+  | { value: number | null; previous: number | null; calc?: CalcPart[] }
+  | { points: { label: string; value: number }[] }
+  | { rows: { name: string; value: number }[] }
+  | { columns: string[]; rows: (string | number)[][] }
+  | { hidden: string }
+  | { error: string };
+export interface ReportData {
+  period: { start: string; end: string; previous_start: string; bucket: "day" | "week" | "month" };
+  widgets: Record<string, WidgetData>;
+}
+
+// ---- platform owner console
+export interface Kpi { value: number | null; previous: number | null }
+export interface SeriesPoint { label: string; value: number }
+export interface OrgSummary {
+  id: number; name: string; is_active: boolean; created_at: string; users: number; admins: string[];
+  kpis: Record<string, Kpi>; last_activity: string | null;
+  revenue_series: SeriesPoint[]; movements_series: SeriesPoint[]; recognitions_series: SeriesPoint[];
+}
+export interface PlatformOverview {
+  period: { start: string; end: string };
+  totals: {
+    organizations: number; active_organizations: number; users: number; items: number; units: number;
+    stock_value: number; revenue: Kpi; gross_profit: Kpi; movements: Kpi; recognitions: Kpi; low_stock: number;
+  };
+  series: { revenue: SeriesPoint[]; movements: SeriesPoint[]; recognitions: SeriesPoint[] };
+  organizations: OrgSummary[];
+}
+export interface OrgUser {
+  id: number; name: string; email: string; role: "admin" | "user"; is_active: boolean;
+  role_name: string | null; created_at: string; last_activity: string | null;
+}
+export interface OrgDetail extends OrgSummary {
+  series: Record<string, { points: SeriesPoint[] }>;
+  breakdowns: Record<string, { rows: { name: string; value: number }[] }>;
+  tables: Record<string, { columns: string[]; rows: (string | number)[][] }>;
+  counts: { categories: number; locations: number; roles: { name: string; users: number }[] };
+  user_list: OrgUser[];
+}

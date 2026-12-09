@@ -1,11 +1,15 @@
 import { CheckCircle2, CircleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
+import { Slider, Switch } from "../components/controls";
 import { ErrorBanner, Field, PageHeader } from "../components/ui";
+import { EDIT, useAuth } from "../hooks/useAuth";
 import { errMsg, http } from "../services/api";
 import TrainingPanel from "../components/TrainingPanel";
 import { Settings } from "../types";
 
 export default function SettingsPage() {
+  const { can, isOwner } = useAuth();
+  const seeRecog = can("settings.recognition"), editRecog = can("settings.recognition", EDIT);
   const [s, setS] = useState<Settings | null>(null);
   const [conf, setConf] = useState(0.5);
   const [px, setPx] = useState(1280);
@@ -26,35 +30,32 @@ export default function SettingsPage() {
 
   return (
     <>
-      <PageHeader title="Settings" subtitle="Recognition parameters and the AI model" />
+      <PageHeader title="Settings" subtitle="Recognition parameters of your organization and the AI model" />
       <ErrorBanner message={error} />
-      <div className="grid gap-6 lg:grid-cols-2">
+      {seeRecog && <div className="grid gap-6 lg:grid-cols-2">
         <form onSubmit={save} className="card space-y-4 p-5">
           <h2>Recognition</h2>
-          <label className="block">
-            <span className="label">Confidence threshold: {Math.round(conf * 100)}%</span>
-            <input type="range" min={0.05} max={0.95} step={0.05} value={conf} onChange={(e) => setConf(Number(e.target.value))} className="w-full accent-emerald-600" />
-            <span className="text-xs text-slate-500">Detections with lower confidence are marked as doubtful and highlighted in the review.</span>
-          </label>
-          <label className="flex items-start gap-2 text-sm">
-            <input type="checkbox" className="mt-1" checked={known} onChange={(e) => setKnown(e.target.checked)} />
-            <span><b>Only count objects from my categories</b> (default)<span className="block text-xs text-slate-500">Ignores people, furniture and anything else the model sees that has no category with that YOLO class. Can be overridden per photo.</span></span>
-          </label>
-          <label className="block">
-            <span className="label">Ignore objects smaller than: {minArea}% of the image</span>
-            <input type="range" min={0} max={20} step={0.5} value={minArea} onChange={(e) => setMinArea(Number(e.target.value))} className="w-full accent-emerald-600" />
-            <span className="text-xs text-slate-500">Removes tiny background objects. 0 keeps everything the model finds.</span>
-          </label>
+          <fieldset disabled={!editRecog} className="space-y-4">
+          <Slider label="Confidence threshold" value={conf} min={0.05} max={0.95} step={0.05} onChange={setConf}
+                  format={(v) => `${Math.round(v * 100)}%`} marks={[[0.05, "5%"], [0.5, "50%"], [0.95, "95%"]]}
+                  hint="Detections below this confidence are shown as Unknown and must be resolved in the review." />
+          <Switch checked={known} onChange={setKnown} label="Only count objects from my categories"
+                  hint="Ignores people, furniture and anything else that has no category with that model class. Can be changed per photo." />
+          <Slider label="Ignore objects smaller than" value={minArea} min={0} max={20} step={0.5} onChange={setMinArea}
+                  format={(v) => (v === 0 ? "off" : `${v}% of image`)} marks={[[0, "off"], [10, "10%"], [20, "20%"]]}
+                  hint="Removes tiny background objects. 0 keeps everything the model finds." />
           <Field label="Maximum image dimension (px)">
             <input className="input" type="number" min={320} max={4608} value={px} onChange={(e) => setPx(Number(e.target.value))} />
           </Field>
-          <Field label="Model weights file">
-            <input className="input" value={weights} onChange={(e) => setWeights(e.target.value)} placeholder="yolo11n.pt or ./models/best.pt" />
+          <Field label="Model weights file (shared by all organizations)">
+            <input className="input" value={weights} onChange={(e) => setWeights(e.target.value)} placeholder="yolo11n.pt or ./models/best.pt"
+                   disabled={!isOwner} title={isOwner ? undefined : "Only the platform owner can change the AI model"} />
           </Field>
-          <div className="flex items-center gap-3">
+          </fieldset>
+          {editRecog ? <div className="flex items-center gap-3">
             <button className="btn btn-primary">Save</button>
             {saved && <span className="text-sm text-emerald-700">Saved</span>}
-          </div>
+          </div> : <p className="text-xs text-slate-500">You can see these settings but not change them.</p>}
         </form>
 
         {s && (
@@ -76,8 +77,8 @@ export default function SettingsPage() {
             )}
           </div>
         )}
-      </div>
-      <TrainingPanel />
+      </div>}
+      {can("settings.training") && <TrainingPanel />}
     </>
   );
 }

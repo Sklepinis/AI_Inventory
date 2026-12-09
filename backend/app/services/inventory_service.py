@@ -61,10 +61,11 @@ class InventoryService:
             raise ValueError("Quantity cannot be negative")
         if new_qty == item.quantity:
             return None
+        # prices at this moment: a decrease is a sale worth (units x sale price)
         tx = InventoryTransaction(
             item_id=item.id, item_name=item.name, old_quantity=item.quantity,
             new_quantity=new_qty, reason=reason, op_type=op_type, operation_id=operation_id,
-            user_id=user_id)
+            user_id=user_id, unit_price=item.sale_price or 0, unit_cost=item.cost_price or 0)
         item.quantity = new_qty
         self.db.add(tx)
         return tx
@@ -72,6 +73,7 @@ class InventoryService:
     def create_item(self, data: dict, user_id: int | None = None) -> InventoryItem:
         qty = data.pop("quantity", 0)
         item = InventoryItem(quantity=0, **data)
+        item.cost_price, item.sale_price = data.get("cost_price") or 0, data.get("sale_price") or 0
         self.db.add(item)
         self.db.flush()
         self.set_quantity(item, qty, "Item created", "manual", user_id=user_id)
@@ -83,7 +85,7 @@ class InventoryService:
         """Updates the item in a single transaction together with the history entry."""
         reason = data.pop("reason", "Manual edit")
         qty = data.pop("quantity", None)
-        for k, v in data.items():
+        for k, v in data.items():  # (prices first, so a decrease in the same edit uses them)
             if v is not None:
                 setattr(item, k, v)
         if qty is not None:

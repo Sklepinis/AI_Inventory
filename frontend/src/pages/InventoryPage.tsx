@@ -2,16 +2,18 @@ import { ArrowDown, ArrowUp, Download, ImageOff, Pencil, Plus, Trash2 } from "lu
 import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Empty, ErrorBanner, Field, Modal, PageHeader, Pager } from "../components/ui";
-import { useAuth } from "../hooks/useAuth";
+import { EDIT, useAuth } from "../hooks/useAuth";
 import { useCatalog } from "../hooks/useCatalog";
-import { downloadFile, errMsg, http } from "../services/api";
+import { downloadFile, errMsg, fmtMoney, http } from "../services/api";
 import { Item, ItemPage } from "../types";
 
 type Sort = "name" | "category" | "quantity" | "min_quantity" | "updated_at";
 
 export default function InventoryPage() {
   const { categories, locations } = useCatalog();
-  const { isAdmin } = useAuth();
+  const { can } = useAuth();
+  const canEdit = can("inventory", EDIT), canDelete = can("inventory.delete", EDIT);
+  const seePrices = can("inventory.prices"), canExport = can("inventory.export");
   const [params, setParams] = useSearchParams();
   const [data, setData] = useState<ItemPage>({ items: [], total: 0, page: 1, page_size: 25 });
   const [q, setQ] = useState(params.get("q") ?? "");
@@ -60,9 +62,9 @@ export default function InventoryPage() {
     <>
       <PageHeader title="Inventory" subtitle="Search, filter and edit manually"
         actions={<>
-          <button className="btn" onClick={() => exp("csv")}><Download className="h-4 w-4" /> CSV</button>
-          <button className="btn" onClick={() => exp("xlsx")}><Download className="h-4 w-4" /> XLSX</button>
-          <button className="btn btn-primary" onClick={() => setEditing("new")}><Plus className="h-4 w-4" /> New item</button>
+          {canExport && <button className="btn" onClick={() => exp("csv")}><Download className="h-4 w-4" /> CSV</button>}
+          {canExport && <button className="btn" onClick={() => exp("xlsx")}><Download className="h-4 w-4" /> XLSX</button>}
+          {canEdit && <button className="btn btn-primary" onClick={() => setEditing("new")}><Plus className="h-4 w-4" /> New item</button>}
         </>} />
       <ErrorBanner message={error} onClose={() => setError("")} />
 
@@ -89,7 +91,9 @@ export default function InventoryPage() {
         <table className="w-full">
           <thead className="table-head">
             <tr><th className="th w-12" />{th("name", "Name")}{th("category", "Category")}<th className="th">Location</th>
-              {th("quantity", "Quantity")}{th("min_quantity", "Min.")}{th("updated_at", "Updated")}<th className="th" /></tr>
+              {th("quantity", "Quantity")}{th("min_quantity", "Min.")}
+              {seePrices && <><th className="th text-right">Sale price</th><th className="th text-right">Stock value</th></>}
+              {th("updated_at", "Updated")}<th className="th" /></tr>
           </thead>
           <tbody className="divide-y divide-slate-100/80">
             {data.items.map((i) => (
@@ -103,10 +107,14 @@ export default function InventoryPage() {
                 <td className="td"><b className={i.low_stock ? "text-red-600" : ""}>{i.quantity}</b>
                   {i.low_stock && <span className="ml-2 rounded-full bg-red-100 px-2 py-0.5 text-xs text-red-700">low</span>}</td>
                 <td className="td">{i.min_quantity}</td>
+                {seePrices && <>
+                  <td className="td whitespace-nowrap text-right tabular-nums">{fmtMoney(i.sale_price)}</td>
+                  <td className="td whitespace-nowrap text-right tabular-nums text-slate-600" title="Quantity × cost price">{fmtMoney((i.cost_price ?? 0) * i.quantity)}</td>
+                </>}
                 <td className="td whitespace-nowrap text-slate-500">{new Date(i.updated_at).toLocaleDateString("en-GB")}</td>
                 <td className="td whitespace-nowrap text-right">
-                  <button className="btn btn-ghost !p-1.5" onClick={() => setEditing(i)} aria-label={`Edit ${i.name}`}><Pencil className="h-4 w-4" /></button>
-                  {isAdmin && <button className="btn btn-ghost !p-1.5" onClick={() => setDeleting(i)} aria-label={`Delete ${i.name}`}><Trash2 className="h-4 w-4 text-red-600" /></button>}
+                  {canEdit && <button className="btn btn-ghost !p-1.5" onClick={() => setEditing(i)} aria-label={`Edit ${i.name}`}><Pencil className="h-4 w-4" /></button>}
+                  {canDelete && <button className="btn btn-ghost !p-1.5" onClick={() => setDeleting(i)} aria-label={`Delete ${i.name}`}><Trash2 className="h-4 w-4 text-red-600" /></button>}
                 </td>
               </tr>
             ))}
@@ -143,6 +151,10 @@ function ItemForm({ item, categories, locations, onClose, onSaved }: {
   const [locationId, setLocationId] = useState(String(item?.location_id ?? ""));
   const [quantity, setQuantity] = useState(item?.quantity ?? 0);
   const [min, setMin] = useState(item?.min_quantity ?? 0);
+  const { can } = useAuth();
+  const seePrices = can("inventory.prices"), editPrices = can("inventory.prices", EDIT);
+  const [cost, setCost] = useState(item?.cost_price ?? 0);
+  const [price, setPrice] = useState(item?.sale_price ?? 0);
   const [reason, setReason] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState("");
@@ -155,6 +167,7 @@ function ItemForm({ item, categories, locations, onClose, onSaved }: {
     const body = {
       name: name.trim(), description, category_id: Number(categoryId),
       location_id: locationId ? Number(locationId) : null, quantity, min_quantity: min,
+      ...(editPrices ? { cost_price: cost, sale_price: price } : {}),
     };
     try {
       const r = item
@@ -193,9 +206,21 @@ function ItemForm({ item, categories, locations, onClose, onSaved }: {
           </Field>
           <Field label="Quantity"><input className="input" type="number" min={0} value={quantity} onChange={(e) => setQuantity(Math.max(0, Number(e.target.value) || 0))} /></Field>
           <Field label="Minimum quantity"><input className="input" type="number" min={0} value={min} onChange={(e) => setMin(Math.max(0, Number(e.target.value) || 0))} /></Field>
+          {seePrices && <>
+            <Field label="Cost price (per unit, €)"><input className="input" type="number" min={0} step="0.01" value={cost} disabled={!editPrices}
+                   onChange={(e) => setCost(Math.max(0, Number(e.target.value) || 0))} /></Field>
+            <Field label="Sale price (per unit, €)"><input className="input" type="number" min={0} step="0.01" value={price} disabled={!editPrices}
+                   onChange={(e) => setPrice(Math.max(0, Number(e.target.value) || 0))} /></Field>
+          </>}
         </div>
+        {seePrices && !editPrices && <p className="text-xs text-slate-500">You can see prices but not change them.</p>}
         {item && item.quantity !== quantity && (
           <Field label="Reason for quantity change"><input className="input" placeholder="Manual edit" value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
+        )}
+        {item && quantity < item.quantity && (
+          <p className="rounded-lg bg-brand-50 px-3 py-2 text-xs text-brand-800">
+            Taking out {item.quantity - quantity} unit(s) counts as a sale{seePrices ? <> of <b>{fmtMoney((item.quantity - quantity) * price)}</b></> : ""} in the reports.
+          </p>
         )}
         <Field label="Photo (optional, JPG/PNG up to 10 MB)">
           <input className="input" type="file" accept="image/jpeg,image/png" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />

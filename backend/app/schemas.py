@@ -12,10 +12,19 @@ class UserOut(ORM):
     id: int
     email: str
     name: str
-    role: str
+    role: str  # owner | admin | user
     is_active: bool
     avatar_url: str | None = None
     created_at: datetime
+    organization_id: int | None = None
+    organization_name: str | None = None
+    role_id: int | None = None
+    role_name: str | None = None
+    permission_overrides: dict[str, int] = {}
+
+
+class MeOut(UserOut):
+    permissions: dict[str, int]  # effective level per tab/view: 0 hidden, 1 view, 2 edit
 
 
 class LoginIn(BaseModel):
@@ -25,7 +34,7 @@ class LoginIn(BaseModel):
 
 class TokenOut(BaseModel):
     access_token: str
-    user: UserOut
+    user: MeOut
 
 
 class ProfileUpdate(BaseModel):
@@ -43,6 +52,8 @@ class UserCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     password: str = Field(min_length=8, max_length=128)
     role: Literal["admin", "user"] = "user"
+    role_id: int | None = None  # access role (for users)
+    permission_overrides: dict[str, int] = {}
 
 
 class UserAdminUpdate(BaseModel):
@@ -51,6 +62,44 @@ class UserAdminUpdate(BaseModel):
     role: Literal["admin", "user"] | None = None
     is_active: bool | None = None
     password: str | None = Field(default=None, min_length=8, max_length=128)
+    role_id: int | None = None
+    permission_overrides: dict[str, int] | None = None
+
+
+class RoleIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    description: str = Field(default="", max_length=300)
+    permissions: dict[str, int] = {}
+
+
+class RoleOut(ORM):
+    id: int
+    name: str
+    description: str
+    permissions: dict[str, int]
+    users: int = 0
+
+
+class OrganizationCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    admin_name: str = Field(min_length=1, max_length=120)
+    admin_email: EmailStr
+    admin_password: str = Field(min_length=8, max_length=128)
+
+
+class OrganizationUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    is_active: bool | None = None
+
+
+class OrganizationOut(BaseModel):
+    id: int
+    name: str
+    is_active: bool
+    created_at: datetime
+    users: int = 0
+    admins: list[str] = []
+    items: int = 0
 
 
 class LocationIn(BaseModel):
@@ -87,6 +136,8 @@ class ItemIn(BaseModel):
     location_id: int | None = None
     quantity: int = Field(ge=0, default=0)
     min_quantity: int = Field(ge=0, default=0)
+    cost_price: float = Field(ge=0, le=10_000_000, default=0)
+    sale_price: float = Field(ge=0, le=10_000_000, default=0)
 
 
 class ItemUpdate(BaseModel):
@@ -97,6 +148,8 @@ class ItemUpdate(BaseModel):
     location_id: int | None = None
     quantity: int | None = Field(default=None, ge=0)
     min_quantity: int | None = Field(default=None, ge=0)
+    cost_price: float | None = Field(default=None, ge=0, le=10_000_000)
+    sale_price: float | None = Field(default=None, ge=0, le=10_000_000)
     reason: str = "Manual edit"
 
 
@@ -111,6 +164,8 @@ class ItemOut(BaseModel):
     quantity: int
     min_quantity: int
     low_stock: bool
+    cost_price: float | None = None  # None when the user may not see prices
+    sale_price: float | None = None
     image_url: str | None
     created_at: datetime
     updated_at: datetime
@@ -134,6 +189,7 @@ class TransactionOut(BaseModel):
     reason: str
     operation_id: int | None
     user_name: str | None = None
+    unit_price: float | None = None  # sale price at the time (hidden without price permission)
     created_at: datetime
 
 

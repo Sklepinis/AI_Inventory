@@ -10,7 +10,8 @@ from sqlalchemy.orm import Session
 
 from .config import settings
 from .db import get_db
-from .models import User
+from .models import ADMIN, OWNER, User
+from .tenancy import set_org
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -43,16 +44,44 @@ def user_from_token(token: str, db: Session) -> User:
     return user
 
 
+def check_organization(user: User):
+    """Users of a disabled organization cannot work; the platform owner always can."""
+    if user.role == OWNER:
+        return
+    if user.organization_id is None:
+        raise HTTPException(403, "Your account does not belong to an organization")
+    if not user.organization.is_active:
+        raise HTTPException(403, "Your organization is disabled. Please contact the platform owner.")
+
+
 def current_user(cred: HTTPAuthorizationCredentials | None = Depends(_bearer),
                  db: Session = Depends(get_db)) -> User:
+    """The signed-in user. From here on, every query of this request is limited to their organization."""
     if not cred:
         raise HTTPException(401, "Sign-in required")
-    return user_from_token(cred.credentials, db)
+    user = user_from_token(cred.credentials, db)
+    check_organization(user)
+    if user.organization_id is None:  # an owner who has not picked an organization yet
+        raise HTTPException(409, "Choose an organization to work in")
+    set_org(db, user.organization_id)
+    return user
 
 
 def admin_only(user: User = Depends(current_user)) -> User:
-    if user.role != "admin":
+    """Organization administrator (or the platform owner)."""
+    if user.role not in (ADMIN, OWNER):
         raise HTTPException(403, "Administrator rights required")
+    return user
+
+
+def owner_only(cred: HTTPAuthorizationCredentials | None = Depends(_bearer),
+               db: Session = Depends(get_db)) -> User:
+    """Platform owner. These requests are not limited to one organization."""
+    if not cred:
+        raise HTTPException(401, "Sign-in required")
+    user = user_from_token(cred.credentials, db)
+    if user.role != OWNER:
+        raise HTTPException(403, "Only the platform owner can manage organizations")
     return user
 
 

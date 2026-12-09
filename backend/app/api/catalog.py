@@ -5,8 +5,10 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..models import Category, DetectionResult, InventoryItem, StorageLocation
+from ..permissions import EDIT, require
 from ..schemas import CategoryIn, CategoryOut, LocationIn, LocationOut
-from ..security import admin_only
+
+loc_editor, cat_editor = require("locations", EDIT), require("categories", EDIT)
 
 router = APIRouter(prefix="/api", tags=["catalog"])
 
@@ -18,7 +20,7 @@ def list_locations(db: Session = Depends(get_db)):
 
 
 @router.post("/locations", response_model=LocationOut, status_code=201)
-def create_location(body: LocationIn, db: Session = Depends(get_db), _=Depends(admin_only)):
+def create_location(body: LocationIn, db: Session = Depends(get_db), _=Depends(loc_editor)):
     loc = StorageLocation(**body.model_dump())
     db.add(loc)
     try:
@@ -30,7 +32,7 @@ def create_location(body: LocationIn, db: Session = Depends(get_db), _=Depends(a
 
 
 @router.put("/locations/{lid}", response_model=LocationOut)
-def update_location(lid: int, body: LocationIn, db: Session = Depends(get_db), _=Depends(admin_only)):
+def update_location(lid: int, body: LocationIn, db: Session = Depends(get_db), _=Depends(loc_editor)):
     loc = db.get(StorageLocation, lid)
     if not loc:
         raise HTTPException(404, "Location not found")
@@ -45,7 +47,7 @@ def update_location(lid: int, body: LocationIn, db: Session = Depends(get_db), _
 
 
 @router.delete("/locations/{lid}", status_code=204)
-def delete_location(lid: int, db: Session = Depends(get_db), _=Depends(admin_only)):
+def delete_location(lid: int, db: Session = Depends(get_db), _=Depends(loc_editor)):
     loc = db.get(StorageLocation, lid)
     if not loc:
         raise HTTPException(404, "Location not found")
@@ -69,7 +71,7 @@ def _check_location(db: Session, body: CategoryIn):
 
 
 @router.post("/categories", response_model=CategoryOut, status_code=201)
-def create_category(body: CategoryIn, db: Session = Depends(get_db), _=Depends(admin_only)):
+def create_category(body: CategoryIn, db: Session = Depends(get_db), _=Depends(cat_editor)):
     _check_location(db, body)
     c = Category(**body.model_dump())
     db.add(c)
@@ -82,7 +84,7 @@ def create_category(body: CategoryIn, db: Session = Depends(get_db), _=Depends(a
 
 
 @router.put("/categories/{cid}", response_model=CategoryOut)
-def update_category(cid: int, body: CategoryIn, db: Session = Depends(get_db), _=Depends(admin_only)):
+def update_category(cid: int, body: CategoryIn, db: Session = Depends(get_db), _=Depends(cat_editor)):
     c = db.get(Category, cid)
     if not c:
         raise HTTPException(404, "Category not found")
@@ -98,7 +100,7 @@ def update_category(cid: int, body: CategoryIn, db: Session = Depends(get_db), _
 
 
 @router.delete("/categories/{cid}", status_code=204)
-def delete_category(cid: int, db: Session = Depends(get_db), _=Depends(admin_only)):
+def delete_category(cid: int, db: Session = Depends(get_db), _=Depends(cat_editor)):
     c = db.get(Category, cid)
     if not c:
         raise HTTPException(404, "Category not found")

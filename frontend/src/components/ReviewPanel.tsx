@@ -1,3 +1,4 @@
+import { EDIT, useAuth } from "../hooks/useAuth";
 import { AlertTriangle, Check, Eye, Filter, RotateCcw, Target, Trash2, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { errMsg, http } from "../services/api";
@@ -13,6 +14,8 @@ export default function ReviewPanel({ op, categories, locations, onChanged, onRe
   op: Operation; categories: Category[]; locations: Location[];
   onChanged: (op: Operation, lowStock?: Item[]) => void; onRetry?: (opts?: RetryOptions) => void;
 }) {
+  const { can } = useAuth();
+  const canConfirm = can("recognition.confirm", EDIT), canReject = can("recognition", EDIT);
   const reviewable = op.status === "PENDING_REVIEW";
   const [edits, setEdits] = useState<Record<number, Edit>>(() =>
     Object.fromEntries(op.detections.map((d) => [d.id,
@@ -207,11 +210,12 @@ export default function ReviewPanel({ op, categories, locations, onChanged, onRe
                    onChange={(e) => setZeroMissing(e.target.checked)} className="mt-1" />
             <span>Set items in the same location that are not in the photo to 0.</span>
           </label>
-          <div className="flex flex-wrap justify-end gap-2">
-            <button className="btn" onClick={reject} disabled={busy}><X className="h-4 w-4" /> Reject</button>
-            <button className="btn btn-primary" onClick={confirm} disabled={busy}>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {!canConfirm && <span className="mr-auto text-xs text-slate-500">You can review results, but applying them to the inventory is not part of your access role.</span>}
+            {canReject && <button className="btn" onClick={reject} disabled={busy}><X className="h-4 w-4" /> Reject</button>}
+            {canConfirm && <button className="btn btn-primary" onClick={confirm} disabled={busy}>
               <Check className="h-4 w-4" /> Confirm and update inventory
-            </button>
+            </button>}
           </div>
         </div>
       )}

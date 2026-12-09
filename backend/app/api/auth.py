@@ -9,8 +9,9 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..db import get_db
 from ..models import User
-from ..schemas import LoginIn, PasswordChange, ProfileUpdate, TokenOut, UserOut
+from ..schemas import LoginIn, MeOut, PasswordChange, ProfileUpdate, TokenOut
 from ..security import (
+    check_organization,
     check_password,
     create_token,
     current_user,
@@ -19,7 +20,7 @@ from ..security import (
     throttle_fail,
     throttle_reset,
 )
-from ..serializers import user_out
+from ..serializers import me_out
 from ..services.image_service import ImageError, ImageService
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -35,16 +36,17 @@ def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
         raise HTTPException(401, "Incorrect email or password")
     if not user.is_active:
         raise HTTPException(403, "Account is disabled. Please contact an administrator.")
+    check_organization(user)
     throttle_reset(request, email)
-    return TokenOut(access_token=create_token(user), user=user_out(user))
+    return TokenOut(access_token=create_token(user), user=me_out(user))
 
 
-@router.get("/me", response_model=UserOut)
+@router.get("/me", response_model=MeOut)
 def me(user: User = Depends(current_user)):
-    return user_out(user)
+    return me_out(user)
 
 
-@router.put("/me", response_model=UserOut)
+@router.put("/me", response_model=MeOut)
 def update_me(body: ProfileUpdate, user: User = Depends(current_user), db: Session = Depends(get_db)):
     user.name, user.email = body.name.strip(), body.email.lower()
     try:
@@ -52,7 +54,7 @@ def update_me(body: ProfileUpdate, user: User = Depends(current_user), db: Sessi
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, "This email is already in use")
-    return user_out(user)
+    return me_out(user)
 
 
 @router.post("/me/password", status_code=204)
@@ -70,7 +72,7 @@ def _drop_avatar(user: User):
         user.avatar_path = None
 
 
-@router.post("/me/avatar", response_model=UserOut)
+@router.post("/me/avatar", response_model=MeOut)
 async def upload_avatar(file: UploadFile = File(...), user: User = Depends(current_user),
                         db: Session = Depends(get_db)):
     svc = ImageService()
@@ -82,11 +84,11 @@ async def upload_avatar(file: UploadFile = File(...), user: User = Depends(curre
     _drop_avatar(user)
     user.avatar_path = name
     db.commit()
-    return user_out(user)
+    return me_out(user)
 
 
-@router.delete("/me/avatar", response_model=UserOut)
+@router.delete("/me/avatar", response_model=MeOut)
 def delete_avatar(user: User = Depends(current_user), db: Session = Depends(get_db)):
     _drop_avatar(user)
     db.commit()
-    return user_out(user)
+    return me_out(user)

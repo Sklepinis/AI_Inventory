@@ -19,14 +19,14 @@ export default function LoginPage() {
 
   return (
     <div className="grid min-h-screen lg:grid-cols-[1.1fr_1fr]">
-      <aside className="relative hidden overflow-hidden bg-gradient-to-br from-brand-600 via-brand-700 to-brand-800 p-12 text-white lg:flex lg:flex-col lg:justify-between">
-        <div className="absolute -right-24 -top-24 h-96 w-96 rounded-full bg-white/10 blur-3xl" />
-        <div className="absolute -bottom-32 -left-16 h-96 w-96 rounded-full bg-brand-400/30 blur-3xl" />
+      <aside className="relative m-3 mr-0 hidden overflow-hidden rounded-[2rem] bg-rail p-12 text-white lg:flex lg:flex-col lg:justify-between">
+        <div className="absolute -right-28 -top-28 h-[26rem] w-[26rem] rounded-full opacity-60 blur-3xl" style={{ background: "var(--hero)" }} />
+        <div className="absolute -bottom-40 -left-24 h-96 w-96 rounded-full opacity-25 blur-3xl" style={{ background: "var(--hero)" }} />
         <div className="relative flex items-center gap-3 text-lg font-semibold">
-          <span className="grid h-10 w-10 place-items-center rounded-xl bg-white/15 backdrop-blur"><Boxes className="h-5 w-5" /></span> AI Inventory
+          <span className="grid h-10 w-10 place-items-center rounded-2xl text-white shadow-[0_10px_24px_-8px_rgb(236_87_120/.9)]" style={{ background: "var(--hero)" }}><Boxes className="h-5 w-5" /></span> AI Inventory
         </div>
         <div className="relative max-w-md">
-          <h2 className="text-3xl font-semibold leading-tight !text-white">Inventory, counted by artificial intelligence.</h2>
+          <h2 className="text-4xl font-extrabold leading-tight tracking-tight !text-white">Inventory, counted by artificial intelligence.</h2>
           <ul className="mt-8 space-y-4 text-white/85">
             {[[ScanSearch, "Photograph a shelf - objects are counted automatically"], [ShieldCheck, "Nothing changes without your confirmation"], [Smartphone, "Works on computers, tablets and phones"]].map(([Icon, t], i) => {
               const I = Icon as typeof Boxes;
@@ -39,7 +39,7 @@ export default function LoginPage() {
 
       <main className="grid place-items-center p-6">
         <form onSubmit={submit} className="card w-full max-w-md space-y-5 p-8">
-          <div className="lg:hidden flex items-center gap-2 font-semibold text-slate-900"><span className="grid h-9 w-9 place-items-center rounded-xl bg-brand-600 text-white"><Boxes className="h-[18px] w-[18px]" /></span>AI Inventory</div>
+          <div className="lg:hidden flex items-center gap-2 font-semibold text-slate-900"><span className="grid h-9 w-9 place-items-center rounded-xl text-white" style={{ background: "var(--hero)" }}><Boxes className="h-[18px] w-[18px]" /></span>AI Inventory</div>
           <div><h1>Welcome back</h1><p className="mt-1 text-sm text-slate-500">Sign in to your account</p></div>
           <ErrorBanner message={error} />
           <label className="block"><span className="label">Email</span>

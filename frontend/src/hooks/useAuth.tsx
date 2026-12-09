@@ -1,26 +1,34 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useState } from "react";
 import { getToken, http, setToken, setUnauthorizedHandler } from "../services/api";
-import { User } from "../types";
+import { Level, Me } from "../types";
+
+export const VIEW: Level = 1, EDIT: Level = 2;
 
 interface Auth {
-  user: User | null; loading: boolean; isAdmin: boolean;
+  user: Me | null; loading: boolean;
+  /** organization admin or platform owner (manages users and roles) */
+  isAdmin: boolean;
+  isOwner: boolean;
+  /** does the user have at least `level` on a tab/view key, e.g. can("inventory.prices") */
+  can: (key: string, level?: Level) => boolean;
   login: (email: string, password: string) => Promise<void>;
-  logout: () => void; setUser: (u: User) => void;
+  logout: () => void; setUser: (u: Me) => void; refresh: () => Promise<void>;
 }
 const AuthCtx = createContext<Auth>(null!);
 export const useAuth = () => useContext(AuthCtx);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<Me | null>(null);
   const [loading, setLoading] = useState(!!getToken());
 
   const logout = useCallback(() => { setToken(null); setUser(null); }, []);
+  const refresh = useCallback(async () => { setUser((await http.get("/api/auth/me")).data); }, []);
 
   useEffect(() => {
     setUnauthorizedHandler(logout);
     if (!getToken()) return;
-    http.get("/api/auth/me").then((r) => setUser(r.data)).catch(() => setToken(null)).finally(() => setLoading(false));
-  }, [logout]);
+    refresh().catch(() => setToken(null)).finally(() => setLoading(false));
+  }, [logout, refresh]);
 
   const login = useCallback(async (email: string, password: string) => {
     const r = await http.post("/api/auth/login", { email, password });
@@ -28,8 +36,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(r.data.user);
   }, []);
 
+  const can = useCallback((key: string, level: Level = VIEW) => (user?.permissions[key] ?? 0) >= level, [user]);
+  const isOwner = user?.role === "owner";
+  const isAdmin = user?.role === "admin" || isOwner;
+
   return (
-    <AuthCtx.Provider value={{ user, loading, isAdmin: user?.role === "admin", login, logout, setUser }}>
+    <AuthCtx.Provider value={{ user, loading, isAdmin, isOwner, can, login, logout, setUser, refresh }}>
       {children}
     </AuthCtx.Provider>
   );

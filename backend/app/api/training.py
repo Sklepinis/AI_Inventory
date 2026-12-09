@@ -3,10 +3,11 @@ from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..security import admin_only
+from ..permissions import require
 from ..services import training_service
 
-router = APIRouter(prefix="/api/training", tags=["training"], dependencies=[Depends(admin_only)])
+router = APIRouter(prefix="/api/training", tags=["training"],
+                   dependencies=[Depends(require("settings.training"))])
 
 
 @router.get("/stats")

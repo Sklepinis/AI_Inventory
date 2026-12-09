@@ -1,25 +1,40 @@
 from sqlalchemy.orm import Session
 
 from ..config import settings as env
-from ..models import AppSetting
+from ..models import AppSetting, Organization
+from ..tenancy import get_org
+
+ORG_KEYS = ("confidence_threshold", "max_image_px", "known_only", "min_area_pct")
+GLOBAL_KEYS = ("model_weights",)  # one AI model for the whole platform (owner only)
 
 
-def get_settings(db: Session) -> dict:
+def get_settings(db: Session, org_id: int | None = None) -> dict:
+    """Platform settings + the settings of the session's (or the given) organization."""
     rows = {r.key: r.value for r in db.query(AppSetting).all()}
+    org_id = org_id or get_org(db)
+    org = db.get(Organization, org_id) if org_id else None
+    own = (org.settings or {}) if org else {}
     return {
-        "confidence_threshold": float(rows.get("confidence_threshold", env.default_conf)),
-        "max_image_px": int(rows.get("max_image_px", env.default_max_image_px)),
+        "confidence_threshold": float(own.get("confidence_threshold", env.default_conf)),
+        "max_image_px": int(own.get("max_image_px", env.default_max_image_px)),
         "model_weights": rows.get("model_weights", env.yolo_model_path),
-        "known_only": rows.get("known_only", "true").lower() == "true",
-        "min_area_pct": float(rows.get("min_area_pct", 1.0)),
+        "known_only": bool(own.get("known_only", True)),
+        "min_area_pct": float(own.get("min_area_pct", 1.0)),
     }
 
 
-def save_settings(db: Session, data: dict):
-    for k, v in data.items():
-        row = db.get(AppSetting, k)
-        if row:
-            row.value = str(v).lower() if isinstance(v, bool) else str(v)
-        else:
-            db.add(AppSetting(key=k, value=str(v).lower() if isinstance(v, bool) else str(v)))
+def save_settings(db: Session, data: dict, org_id: int | None = None):
+    org_id = org_id or get_org(db)
+    org = db.get(Organization, org_id) if org_id else None
+    if org is not None:
+        own = dict(org.settings or {})
+        own.update({k: v for k, v in data.items() if k in ORG_KEYS})
+        org.settings = own
+    for k in GLOBAL_KEYS:
+        if k in data:
+            row = db.get(AppSetting, k)
+            if row:
+                row.value = str(data[k])
+            else:
+                db.add(AppSetting(key=k, value=str(data[k])))
     db.commit()

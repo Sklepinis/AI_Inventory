@@ -60,3 +60,8 @@ export function openSocket(onMessage: (m: any) => void): () => void {
 
 export const fmtDate = (s: string | null | undefined) =>
   s ? new Date(s).toLocaleString("en-GB", { dateStyle: "short", timeStyle: "short" }) : "—";
+
+const money = new Intl.NumberFormat("en-IE", { style: "currency", currency: "EUR" });
+export const fmtMoney = (v: number | null | undefined) => (v == null ? "—" : money.format(v));
+export const fmtNum = (v: number | null | undefined, digits = 0) =>
+  v == null ? "—" : v.toLocaleString("en-GB", { maximumFractionDigits: digits });

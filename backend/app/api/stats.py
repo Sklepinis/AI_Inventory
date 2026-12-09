@@ -12,7 +12,9 @@ from ..models import (
     InventoryTransaction,
     RecognitionOperation,
     StorageLocation,
+    User,
 )
+from ..permissions import VIEW, effective, require
 from ..serializers import item_out, op_out, tx_out
 from ..services.inventory_service import InventoryService
 
@@ -20,8 +22,12 @@ router = APIRouter(prefix="/api", tags=["stats"])
 
 
 @router.get("/stats")
-def stats(days: int = Query(14, ge=2, le=90), db: Session = Depends(get_db)):
-    """Dashboard summary - everything is computed from the database."""
+def stats(days: int = Query(14, ge=2, le=90), db: Session = Depends(get_db),
+          user: User = Depends(require("dashboard"))):
+    """Dashboard summary - everything is computed from the database.
+    Sections the user may not see are left out (the page hides them too)."""
+    perms = effective(user)
+    prices = perms["inventory.prices"] >= VIEW
     inv = InventoryService(db)
     cats = {c.id: c for c in db.scalars(select(Category))}
     by_status = dict(db.execute(
@@ -45,16 +51,30 @@ def stats(days: int = Query(14, ge=2, le=90), db: Session = Depends(get_db)):
         .join(StorageLocation, InventoryItem.location_id == StorageLocation.id, isouter=True)
         .group_by(StorageLocation.id).order_by(func.sum(InventoryItem.quantity).desc()))]
     ops = db.scalars(select(RecognitionOperation).order_by(RecognitionOperation.id.desc()).limit(6))
-    return {
+    out = {
         "items_total": db.scalar(select(func.count(InventoryItem.id))) or 0,
         "units_total": db.scalar(select(func.coalesce(func.sum(InventoryItem.quantity), 0))) or 0,
         "categories_total": db.scalar(select(func.count(Category.id))) or 0,
         "locations_total": db.scalar(select(func.count(StorageLocation.id))) or 0,
+        "stock_value": round(float(db.scalar(select(func.coalesce(
+            func.sum(InventoryItem.quantity * InventoryItem.cost_price), 0))) or 0), 2) if prices else None,
         "operations": by_status,
-        "low_stock": [item_out(i) for i in inv.low_stock()],
-        "recent_changes": [tx_out(c) for c in inv.history(limit=8)],
+        "low_stock": [item_out(i, prices) for i in inv.low_stock()],
+        "recent_changes": [tx_out(c, prices) for c in inv.history(limit=8)],
         "recent_operations": [op_out(o, cats).model_dump(mode="json") for o in ops],
         "changes_series": series,
         "by_category": by_category,
         "by_location": by_location,
     }
+    sections = {
+        "dashboard.kpis": ("items_total", "units_total", "categories_total", "locations_total",
+                           "stock_value", "operations"),
+        "dashboard.charts": ("changes_series", "by_category", "by_location"),
+        "dashboard.activity": ("recent_changes", "recent_operations"),
+        "dashboard.low_stock": ("low_stock",),
+    }
+    for key, fields in sections.items():
+        if perms[key] < VIEW:
+            for f in fields:
+                out[f] = None
+    return out

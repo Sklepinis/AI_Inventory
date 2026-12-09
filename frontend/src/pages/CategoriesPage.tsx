@@ -1,7 +1,7 @@
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Empty, ErrorBanner, Field, Modal, PageHeader } from "../components/ui";
-import { useAuth } from "../hooks/useAuth";
+import { EDIT, useAuth } from "../hooks/useAuth";
 import { useCatalog } from "../hooks/useCatalog";
 import { errMsg, http } from "../services/api";
 import { Category } from "../types";
@@ -17,7 +17,7 @@ const COCO = ["person", "bicycle", "car", "motorcycle", "airplane", "bus", "trai
 
 export default function CategoriesPage() {
   const { categories, locations, reload } = useCatalog();
-  const { isAdmin } = useAuth();
+  const isAdmin = useAuth().can("categories", EDIT); // may edit
   const [edit, setEdit] = useState<Category | "new" | null>(null);
   const [del, setDel] = useState<Category | null>(null);
   const [error, setError] = useState("");

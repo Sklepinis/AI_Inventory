@@ -1,3 +1,4 @@
+import { useAuth } from "../hooks/useAuth";
 import { Download, Eye } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -8,6 +9,7 @@ import { downloadFile, errMsg, fmtDate, http } from "../services/api";
 import { Operation } from "../types";
 
 export default function RecognitionHistoryPage() {
+  const canExport = useAuth().can("recognition_history.export");
   const { categories, locations, reload } = useCatalog();
   const [params, setParams] = useSearchParams();
   const [ops, setOps] = useState<Operation[]>([]);
@@ -37,7 +39,7 @@ export default function RecognitionHistoryPage() {
   return (
     <>
       <PageHeader title="Recognition history" subtitle="All recognition operations and their results"
-        actions={<>
+        actions={canExport && <>
           <button className="btn" onClick={() => downloadFile("/api/export/recognition", { format: "csv" }, "recognition_history.csv").catch((e) => setError(errMsg(e)))}><Download className="h-4 w-4" /> CSV</button>
           <button className="btn" onClick={() => downloadFile("/api/export/recognition", { format: "xlsx" }, "recognition_history.xlsx").catch((e) => setError(errMsg(e)))}><Download className="h-4 w-4" /> XLSX</button>
         </>} />
