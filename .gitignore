@@ -17,3 +17,7 @@ supabase/
 *.bak
 *.log
 frontend/.vite/
+backups/
+frontend/test-results/
+frontend/playwright-report/
+backend/e2e.db

@@ -1,0 +1,128 @@
+import { expect, Page, test } from "@playwright/test";
+
+/** End-to-end: owner -> organization -> admin -> access role -> limited user, inventory, reports. */
+test.describe.configure({ mode: "serial" });
+
+const OWNER = { email: "owner@example.com", password: "owner-e2e-pass" };
+const ADMIN = { email: "anna@e2eshop.com", password: "anna-e2e-pass1" };
+const USER = { email: "carl@e2eshop.com", password: "carl-e2e-pass1" };
+
+async function signIn(page: Page, who: { email: string; password: string }) {
+  await page.goto("/");
+  await page.evaluate(() => localStorage.clear());
+  await page.goto("/");
+  await page.getByLabel("Email").fill(who.email);
+  await page.locator('input[type="password"]').fill(who.password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("button", { name: "Account menu" })).toBeVisible();
+}
+
+const nav = (page: Page) => page.getByRole("navigation", { name: "Main navigation" }).first();
+
+test("platform owner sees the console, not organization pages", async ({ page }) => {
+  await signIn(page, OWNER);
+  await expect(page.getByRole("heading", { name: "Platform overview" })).toBeVisible();
+  await expect(nav(page).getByRole("link", { name: "Organizations" })).toBeVisible();
+  await expect(nav(page).getByRole("link", { name: "Inventory" })).toHaveCount(0);
+  // organization pages are not reachable by URL either
+  await page.goto("/inventory");
+  await expect(page.getByRole("heading", { name: "Platform overview" })).toBeVisible();
+});
+
+test("owner creates an organization with its administrator", async ({ page }) => {
+  await signIn(page, OWNER);
+  await page.goto("/organizations?new=1");
+  const dialog = page.getByRole("dialog", { name: "New organization" });
+  await dialog.getByLabel("Organization name").fill("E2E Shop");
+  await dialog.getByLabel("Full name").fill("Anna Admin");
+  await dialog.getByLabel("Email").fill(ADMIN.email);
+  await dialog.getByLabel(/Initial password/).fill(ADMIN.password);
+  await dialog.getByRole("button", { name: "Create organization" }).click();
+  await expect(page.getByRole("link", { name: "E2E Shop" })).toBeVisible();
+  await page.getByRole("link", { name: "E2E Shop" }).click();
+  await expect(page.getByRole("heading", { name: "E2E Shop" })).toBeVisible();
+  await expect(page.getByText(ADMIN.email).first()).toBeVisible();
+});
+
+test("admin sets up the catalogue, prices and a sale", async ({ page }) => {
+  await signIn(page, ADMIN);
+  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+
+  await page.goto("/categories");
+  await page.getByRole("button", { name: "New category" }).click();
+  await page.getByRole("dialog").getByLabel("Name", { exact: true }).fill("Tools");
+  await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("cell", { name: "Tools", exact: true })).toBeVisible();
+
+  await page.goto("/inventory");
+  await page.getByRole("button", { name: "New item" }).click();
+  const form = page.getByRole("dialog", { name: "New item" });
+  await form.getByLabel("Name", { exact: true }).fill("Hammer");
+  await form.getByLabel("Category").selectOption({ label: "Tools" });
+  await form.getByLabel("Quantity", { exact: true }).fill("10");
+  await form.getByLabel(/Cost price/).fill("6");
+  await form.getByLabel(/Sale price/).fill("10");
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("cell", { name: "Hammer", exact: true })).toBeVisible();
+
+  // taking 3 out counts as a sale of 3 x 10
+  await page.getByRole("button", { name: "Edit Hammer" }).click();
+  const edit = page.getByRole("dialog", { name: "Edit item" });
+  await edit.getByLabel("Quantity", { exact: true }).fill("7");
+  await expect(edit.getByText(/counts as a sale of/)).toContainText("30");
+  await edit.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("sales report shows revenue with an explanation of the calculation", async ({ page }) => {
+  await signIn(page, ADMIN);
+  await page.goto("/reports");
+  await page.getByRole("link", { name: /Sales/ }).click();
+  await expect(page.getByRole("heading", { name: "Sales", level: 1 })).toBeVisible();
+  const hero = page.locator(".card-hero").first();
+  await expect(hero).toContainText("30");
+  await page.getByRole("button", { name: 'How is "Revenue" calculated?' }).click();
+  const pop = page.getByRole("dialog", { name: "Revenue" });
+  await expect(pop).toContainText("How it is calculated");
+  await expect(pop).toContainText("units removed");
+  await page.keyboard.press("Escape");
+  await expect(pop).toHaveCount(0);
+});
+
+test("access role limits what a user sees", async ({ page }) => {
+  await signIn(page, ADMIN);
+  await page.goto("/users");
+  await page.getByRole("tab", { name: /Access roles/ }).click();
+  await page.getByRole("button", { name: "New role" }).click();
+  const roleForm = page.getByRole("dialog");
+  await roleForm.getByLabel("Name", { exact: true }).fill("Counter");
+  await roleForm.getByRole("radiogroup", { name: "Inventory" }).getByRole("radio", { name: "Edit" }).click();
+  await roleForm.getByRole("button", { name: "Save role" }).click();
+  await expect(page.getByRole("heading", { name: "Counter" })).toBeVisible();
+
+  await page.getByRole("tab", { name: /Users/ }).click();
+  await page.getByRole("button", { name: "New user" }).click();
+  const uf = page.getByRole("dialog", { name: "New user" });
+  await uf.getByLabel("Full name").fill("Carl Counter");
+  await uf.getByLabel("Email").fill(USER.email);
+  await uf.getByLabel("Access role").selectOption({ label: "Counter" });
+  await uf.getByLabel(/Initial password/).fill(USER.password);
+  await uf.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText(USER.email)).toBeVisible();
+
+  await signIn(page, USER);
+  await expect(page).toHaveURL(/\/inventory/); // the overview is hidden for this role
+  await expect(nav(page).getByRole("link", { name: "Inventory" })).toBeVisible();
+  await expect(nav(page).getByRole("link", { name: "Reports" })).toHaveCount(0);
+  await expect(page.getByRole("columnheader", { name: "Sale price" })).toHaveCount(0); // prices hidden
+  await page.goto("/reports");
+  await expect(page.getByRole("heading", { name: "No access" })).toBeVisible();
+});
+
+test("dark mode can be switched on", async ({ page }) => {
+  await signIn(page, ADMIN);
+  const html = page.locator("html");
+  const wasDark = await html.evaluate((el) => el.classList.contains("dark"));
+  await page.getByRole("button", { name: wasDark ? "Light mode" : "Dark mode" }).first().click();
+  await expect(html).toHaveClass(wasDark ? /^(?!.*dark)/ : /dark/);
+});

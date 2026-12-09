@@ -3,3 +3,4 @@
 *.jpg binary
 *.ico binary
 *.bat text eol=crlf
+*.sh text eol=lf
