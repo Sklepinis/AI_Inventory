@@ -1,7 +1,9 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
 Unit = Literal["pcs", "box", "pack", "pair", "set", "kg", "g", "l", "ml", "m"]
+# what a manual change is: decreases are sold / written off / corrected, increases received / corrected
+ManualMovement = Literal["sale", "writeoff", "adjust", "receive"]
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
@@ -27,6 +29,8 @@ class UserOut(ORM):
 
 class MeOut(UserOut):
     permissions: dict[str, int]  # effective level per tab/view: 0 hidden, 1 view, 2 edit
+    totp_enabled: bool = False
+    mfa_setup_required: bool = False  # an administrator who must set up two-factor sign-in first
 
 
 class LoginIn(BaseModel):
@@ -35,8 +39,51 @@ class LoginIn(BaseModel):
 
 
 class TokenOut(BaseModel):
-    access_token: str
-    user: MeOut
+    """Signed in - or, with two-factor sign-in, mfa_required + mfa_token for the second step."""
+    access_token: str | None = None
+    user: MeOut | None = None
+    mfa_required: bool = False
+    mfa_token: str | None = None
+
+
+class MfaLoginIn(BaseModel):
+    mfa_token: str
+    code: str = Field(min_length=6, max_length=20)  # 6-digit code or a recovery code
+
+
+class CodeIn(BaseModel):
+    code: str = Field(min_length=6, max_length=20)
+
+
+class DisableMfaIn(BaseModel):
+    password: str
+    code: str = Field(min_length=6, max_length=20)
+
+
+class ForgotIn(BaseModel):
+    email: str = Field(min_length=3, max_length=255)
+
+
+class ResetIn(BaseModel):
+    token: str = Field(min_length=20, max_length=200)
+    password: str = Field(min_length=8, max_length=128)
+
+
+class NotifyIn(BaseModel):
+    low_stock: Literal["immediate", "daily", "off"] | None = None
+    expiring: Literal["daily", "off"] | None = None
+    pending_review: Literal["daily", "off"] | None = None
+    security: Literal["on", "off"] | None = None
+
+
+class ScheduleIn(BaseModel):
+    frequency: Literal["daily", "weekly", "monthly"] = "weekly"
+    weekday: int = Field(default=0, ge=0, le=6)
+    day_of_month: int = Field(default=1, ge=1, le=28)
+    hour: int = Field(default=7, ge=0, le=23)
+    format: Literal["xlsx", "csv"] = "xlsx"
+    days: Literal[7, 30, 90, 365] = 7
+    active: bool = True
 
 
 class ProfileUpdate(BaseModel):
@@ -164,6 +211,7 @@ class ItemUpdate(BaseModel):
     pack_size: int | None = Field(default=None, ge=1, le=100_000)
     variant_of_id: int | None = None
     variant_label: str | None = Field(default=None, max_length=120)
+    movement: ManualMovement | None = None
     reason: str = "Manual edit"
 
 
@@ -171,7 +219,47 @@ class AdjustIn(BaseModel):
     """Quick change after scanning: add/remove units, or set the quantity."""
     delta: int | None = Field(default=None, ge=-100_000, le=100_000)
     set_to: int | None = Field(default=None, ge=0, le=10_000_000)
+    movement: ManualMovement | None = None
     reason: str = Field(default="Barcode scan", max_length=300)
+
+
+class ReceiveIn(BaseModel):
+    quantity: int = Field(ge=1, le=10_000_000)
+    location_id: int | None = None
+    unit_cost: float | None = Field(default=None, ge=0, le=10_000_000)
+    update_cost: bool = True  # the delivery's cost becomes the item's cost price
+    lot_code: str | None = Field(default=None, max_length=64)
+    expiry_date: date | None = None
+    reference: str | None = Field(default=None, max_length=120)  # supplier, delivery note no.
+
+
+class SellIn(BaseModel):
+    quantity: int = Field(ge=1, le=10_000_000)
+    location_id: int | None = None
+    reason: str = Field(default="Sold", max_length=300)
+
+
+class WriteoffIn(BaseModel):
+    quantity: int = Field(ge=1, le=10_000_000)
+    location_id: int | None = None
+    reason: Literal["damaged", "expired", "lost", "other"] = "other"
+    note: str = Field(default="", max_length=200)
+    any_location: bool = False  # take from wherever (earliest expiry first)
+
+
+class TransferIn(BaseModel):
+    quantity: int = Field(ge=1, le=10_000_000)
+    from_location_id: int | None = None
+    to_location_id: int | None = None
+
+
+class StockTakeIn(BaseModel):
+    location_id: int | None = None  # None = every location
+    note: str = Field(default="", max_length=300)
+
+
+class CountIn(BaseModel):
+    counts: dict[int, int | None]  # line id -> counted (None = not counted yet)
 
 
 class ItemOut(BaseModel):
@@ -220,6 +308,14 @@ class TransactionOut(BaseModel):
     operation_id: int | None
     user_name: str | None = None
     unit_price: float | None = None  # sale price at the time (hidden without price permission)
+    movement: str = "adjust"
+    subtype: str | None = None
+    units: int | None = None
+    location_name: str | None = None
+    to_location_name: str | None = None
+    lot_code: str | None = None
+    expiry_date: date | None = None
+    reference: str | None = None
     created_at: datetime
 
 
@@ -281,6 +377,9 @@ class SettingsIO(BaseModel):
     model_weights: str = Field(min_length=1)
     known_only: bool = True  # only count objects that belong to one of your categories
     min_area_pct: float = Field(default=1.0, ge=0, le=50)  # ignore objects smaller than this % of the image
+    count_decrease_is_sale: bool = True  # an AI count below the stock means the difference was sold
+    expiry_warning_days: int = Field(default=30, ge=1, le=365)
+    digest_hour: int = Field(default=7, ge=0, le=23)  # daily e-mail summary after this hour (UTC)
 
 
 class ModelInfo(BaseModel):

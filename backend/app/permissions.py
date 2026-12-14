@@ -23,6 +23,10 @@ CATALOG: list[dict] = [
     ]},
     {"key": "inventory", "label": "Inventory", "max": EDIT, "views": [
         ("delete", "Delete items", "Remove items from the inventory (their history is kept)"),
+        ("receive", "Receive deliveries", "Book incoming stock with batch, expiry and delivery cost"),
+        ("transfer", "Transfer between locations", "Move stock from one storage location to another"),
+        ("writeoff", "Write off stock", "Remove damaged, expired or lost stock (not a sale)"),
+        ("stocktake", "Stock-take", "Count a location and correct the differences"),
         ("prices", "Prices & stock value", "Cost and sale prices; edit = change prices"),
         ("export", "Export", "Download the inventory as CSV / Excel", VIEW),
     ]},

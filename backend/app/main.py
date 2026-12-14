@@ -20,6 +20,7 @@ from .api import (
     recognition,
     reports,
     stats,
+    stock,
     teach,
     training,
     users,
@@ -73,14 +74,40 @@ def _preload_model():
         log.error("Failed to load the AI model: %s", e)
 
 
+def _jobs_once():
+    from .services.notifications import run_jobs
+
+    with SessionLocal() as db:
+        run_jobs(db)
+
+
+async def _scheduler():
+    """Every minute: daily digests, scheduled reports, sending the e-mail outbox."""
+    import asyncio
+
+    from fastapi.concurrency import run_in_threadpool
+
+    while True:
+        try:
+            await run_in_threadpool(_jobs_once)
+        except Exception:
+            log.exception("Background jobs failed")
+        await asyncio.sleep(60)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    import asyncio
+
     Base.metadata.create_all(engine)
     Path(settings.upload_dir).mkdir(parents=True, exist_ok=True)
     seed()
     if settings.preload_model:
         threading.Thread(target=_preload_model, daemon=True).start()
+    task = asyncio.create_task(_scheduler()) if settings.scheduler_enabled else None
     yield
+    if task:
+        task.cancel()
 
 
 app = FastAPI(title="AI-based Inventory Management System", lifespan=lifespan)
@@ -96,7 +123,8 @@ app.include_router(platform.router)  # platform owner: monitoring every organiza
 protected = [Depends(current_user)]
 for r in (users.router, users.roles_router, users.catalog_router, inventory.router, catalog.router,
           recognition.router, history.router, monitoring.router, settings_api.router, stats.router,
-          training.router, reports.router, teach.router, audit.router):
+          training.router, reports.router, teach.router, audit.router,
+          stock.router):
     app.include_router(r, dependencies=protected)
 
 

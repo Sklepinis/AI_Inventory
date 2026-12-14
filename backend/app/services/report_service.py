@@ -15,7 +15,21 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
-from ..models import CONFIRMED, FAILED, InventoryItem, InventoryTransaction, RecognitionOperation
+from ..models import (
+    CONFIRMED,
+    FAILED,
+    RECEIVE,
+    SALE,
+    STOCKTAKE,
+    WRITEOFF,
+    InventoryItem,
+    InventoryTransaction,
+    RecognitionOperation,
+    StockLot,
+)
+
+MOVEMENT_LABEL = {"receive": "Received", "sale": "Sold", "transfer": "Transferred", "writeoff": "Written off",
+                  "stocktake": "Stock-take", "adjust": "Correction", "count": "AI count"}
 
 SIZES = ("sm", "third", "md", "lg", "full")  # 1/4, 1/3, 1/2, 2/3, full width
 TYPES_BY_KIND = {"kpi": ["kpi"], "series": ["line", "bar"], "breakdown": ["bar", "donut", "table"],
@@ -64,6 +78,16 @@ METRICS: dict[str, tuple[str, str, str, str]] = {
     "movements_by_type": ("Changes by type", "breakdown", "Movements", "number"),
     "movements_by_user": ("Changes by user", "breakdown", "Movements", "number"),
     "movements_table": ("Stock changes", "table", "Movements", "number"),
+    "units_received": ("Units received", "kpi", "Movements", "number"),
+    "receive_cost": ("Cost of deliveries", "kpi", "Movements", "money"),
+    "writeoff_units": ("Units written off", "kpi", "Losses & expiry", "number"),
+    "writeoff_value": ("Write-off value", "kpi", "Losses & expiry", "money"),
+    "shrinkage_value": ("Stock-take shrinkage", "kpi", "Losses & expiry", "money"),
+    "writeoffs_by_reason": ("Write-offs by reason", "breakdown", "Losses & expiry", "number"),
+    "expiring_count": ("Batches expiring soon", "kpi", "Losses & expiry", "number"),
+    "expiring_value": ("Value expiring soon", "kpi", "Losses & expiry", "money"),
+    "expired_units": ("Units past expiry", "kpi", "Losses & expiry", "number"),
+    "expiring_table": ("Batches expiring soon", "table", "Losses & expiry", "number"),
     # low stock
     "low_stock_count": ("Items below minimum", "kpi", "Low stock", "number"),
     "out_of_stock_count": ("Out of stock", "kpi", "Low stock", "number"),
@@ -121,11 +145,15 @@ REPORTS = [
         _w("net_change_series", "lg", "bar"), _w("movements_by_type", "third", "donut"),
         _w("units_in_series", "md"), _w("units_out_series", "md"),
         _w("movements_by_user", "md"), _w("movements_table", "md"),
+        *_kpis("units_received", "receive_cost", "writeoff_value", "shrinkage_value"),
+        _w("writeoffs_by_reason", "md", "donut"),
     ]),
     ("low_stock", "Low stock & reorder", "Items below their minimum and what restocking costs", lambda: [
         *_kpis("low_stock_count", "out_of_stock_count", "reorder_units", "reorder_cost"),
         _w("shortfall_by_category", "md"), _w("units_out_series", "md"),
         _w("low_stock_table", "full"),
+        *_kpis("expiring_count", "expiring_value", "expired_units", "writeoff_units"),
+        _w("expiring_table", "full"),
     ]),
     ("recognition", "AI recognition", "How the AI counting is used and how often it is right", lambda: [
         *_kpis("recognitions_count", "confirm_rate", "failed_count", "avg_objects"),
@@ -152,7 +180,7 @@ def default_meta(key: str) -> tuple[str, str]:
     return spec[1], spec[2]
 
 
-SALE = "A sale is any stock decrease, valued at the prices recorded at that moment."
+SALE_NOTE = "Sales are stock decreases booked as 'sold' (not write-offs, transfers or stock-take losses), valued at the prices recorded at that moment."
 HELP: dict[str, tuple[str, str]] = {
     "items_count": ("How many different items are in the inventory now.", "Count of items (matching the filters)"),
     "units_total": ("How many units are in stock now, all items together.", "Σ quantity of every item"),
@@ -166,12 +194,12 @@ HELP: dict[str, tuple[str, str]] = {
     "value_by_location": ("Stock value (cost) per location.", "Σ (quantity × cost price), grouped by location"),
     "top_value_table": ("The 20 items tying up the most money.", "Sorted by quantity × cost price"),
     "inventory_table": ("Every item with its quantity and value.", "Stock value = quantity × cost price"),
-    "revenue": ("Money taken in from stock that went out. " + SALE, "Σ (units removed × sale price at the time)"),
-    "gross_profit": ("Revenue minus what the sold units cost you. " + SALE,
+    "revenue": ("Money taken in from stock that went out. " + SALE_NOTE, "Σ (units removed × sale price at the time)"),
+    "gross_profit": ("Revenue minus what the sold units cost you. " + SALE_NOTE,
                      "Σ units removed × (sale price − cost price)"),
-    "units_sold": ("Units that left the stock. " + SALE, "Σ units removed"),
+    "units_sold": ("Units that left the stock. " + SALE_NOTE, "Σ units removed"),
     "margin_pct": ("Share of revenue that is profit.", "Gross profit ÷ Revenue × 100"),
-    "sales_count": ("How many stock decreases happened. " + SALE, "Count of stock decreases"),
+    "sales_count": ("How many stock decreases happened. " + SALE_NOTE, "Count of stock decreases"),
     "avg_sale_value": ("The typical value of one sale.", "Revenue ÷ Number of sales"),
     "revenue_series": ("Revenue per day, week or month.", "Σ (units removed × sale price) per time bucket"),
     "profit_series": ("Gross profit per day, week or month.", "Σ units removed × (sale − cost price) per bucket"),
@@ -190,7 +218,7 @@ HELP: dict[str, tuple[str, str]] = {
     "movements_series": ("Number of stock changes over time.", "Count of changes per bucket"),
     "units_in_series": ("Units added over time.", "Σ positive changes per bucket"),
     "units_out_series": ("Units removed over time.", "Σ negative changes per bucket"),
-    "movements_by_type": ("Manual edits versus changes confirmed from AI recognition.", "Count of changes by type"),
+    "movements_by_type": ("What kind of stock changes happened: received, sold, transferred, written off, counted...", "Count of changes by movement type"),
     "movements_by_user": ("Who changes the stock most.", "Count of changes grouped by user"),
     "movements_table": ("The latest 100 stock changes.", "Change = new quantity − previous quantity"),
     "low_stock_count": ("Items with fewer units than their minimum.", "Count of items where quantity < minimum"),
@@ -200,6 +228,16 @@ HELP: dict[str, tuple[str, str]] = {
     "reorder_cost": ("What restocking to the minimum would cost.",
                      "Σ (minimum − quantity) × cost price over items below minimum"),
     "shortfall_by_category": ("Missing units per category.", "Σ (minimum − quantity), grouped by category"),
+    "units_received": ("Units that arrived in deliveries.", "Σ units of 'received' movements"),
+    "receive_cost": ("What the deliveries cost, at the cost entered when receiving.", "Σ units received × delivery cost"),
+    "writeoff_units": ("Units removed as damaged, expired, lost or other - not sales.", "Σ units of 'written off' movements"),
+    "writeoff_value": ("What the written-off stock had cost.", "Σ units written off × cost price"),
+    "shrinkage_value": ("Stock found missing at stock-takes and AI counts (when not counted as sales).", "Σ units missing at counts × cost price"),
+    "writeoffs_by_reason": ("Why stock was written off.", "Σ units written off, grouped by reason"),
+    "expiring_count": ("Batches that expire within the warning period (Settings) or already expired.", "Count of batches with stock and expiry ≤ today + warning days"),
+    "expiring_value": ("What the expiring stock cost.", "Σ units in expiring batches × cost price"),
+    "expired_units": ("Units whose expiry date has passed but are still in stock.", "Σ units in batches with expiry < today"),
+    "expiring_table": ("Every batch that expires soon, earliest first.", "Days left = expiry date − today"),
     "low_stock_table": ("Every item below its minimum.", "Shortfall = minimum − quantity; cost = shortfall × cost price"),
     "recognitions_count": ("Photos sent to the AI for counting.", "Count of recognition operations"),
     "confirm_rate": ("How often the AI result was accepted (possibly after corrections).",
@@ -327,7 +365,36 @@ class Ctx:
         return [t for t in self._txs() if p.start <= _aware(t.created_at) < p.end]
 
     def sales(self, prev: bool = False) -> list[InventoryTransaction]:
-        return [t for t in self.txs(prev) if t.difference < 0]
+        return [t for t in self.txs(prev) if t.difference < 0 and (t.movement or SALE) == SALE]
+
+    def of(self, movement: str, prev: bool = False) -> list[InventoryTransaction]:
+        return [t for t in self.txs(prev) if t.movement == movement]
+
+    def lots(self) -> list[StockLot]:
+        """Lots with stock of the filtered items (stock per location, batches, expiry)."""
+        if "lots" not in self._cache:
+            keep = {i.id: i for i in self.items()}
+            lots = [lot for lot in self.db.scalars(select(StockLot).options(joinedload(StockLot.location))
+                                                   .where(StockLot.quantity > 0)) if lot.item_id in keep]
+            if self.location_id:
+                lots = [lot for lot in lots if lot.location_id == self.location_id]
+            self._cache["lots"] = lots
+        return self._cache["lots"]
+
+    def by_location(self) -> list[tuple[str, InventoryItem, int]]:
+        """(location name, item, units) - from the lots; items without lots count at their home location."""
+        items = {i.id: i for i in self.items()}
+        with_lots = {lot.item_id for lot in self.lots()}
+        out = [(lot.location.name if lot.location else "No location", items[lot.item_id], lot.quantity)
+               for lot in self.lots()]
+        out += [(i.location.name if i.location else "No location", i, i.quantity)
+                for i in items.values() if i.id not in with_lots and i.quantity]
+        return out
+
+    def expiry_days(self) -> int:
+        from .runtime_settings import get_settings
+
+        return get_settings(self.db)["expiry_warning_days"]
 
     def _ops(self) -> list[RecognitionOperation]:
         if "ops" not in self._cache:
@@ -446,8 +513,8 @@ def compute(ctx: Ctx, metric: str) -> dict:  # noqa: C901 - one branch per metri
             return _breakdown(c)
         case "units_by_location":
             c = Counter()
-            for i in items():
-                c[i.location.name if i.location else "No location"] += i.quantity
+            for name, _i, n in ctx.by_location():
+                c[name] += n
             return _breakdown(c)
         case "value_by_category":
             c = Counter()
@@ -456,8 +523,8 @@ def compute(ctx: Ctx, metric: str) -> dict:  # noqa: C901 - one branch per metri
             return _breakdown(c)
         case "value_by_location":
             c = Counter()
-            for i in items():
-                c[i.location.name if i.location else "No location"] += i.quantity * (i.cost_price or 0)
+            for name, i, n in ctx.by_location():
+                c[name] += n * (i.cost_price or 0)
             return _breakdown(c)
         case "top_value_table":
             rows = sorted(items(), key=lambda i: -i.quantity * (i.cost_price or 0))[:20]
@@ -542,14 +609,50 @@ def compute(ctx: Ctx, metric: str) -> dict:  # noqa: C901 - one branch per metri
         case "units_out_series":
             return _series(ctx, ctx.txs(), lambda t: max(-t.difference, 0))
         case "movements_by_type":
-            return _breakdown(Counter("AI recognition" if t.op_type == "recognition" else "Manual"
-                                      for t in ctx.txs()))
+            return _breakdown(Counter(MOVEMENT_LABEL.get(t.movement or "adjust", t.movement) for t in ctx.txs()))
+        case "units_received":
+            return _kpi(*(sum(t.units or 0 for t in ctx.of(RECEIVE, p)) for p in (False, True)))
+        case "receive_cost":
+            return _kpi(*(sum((t.units or 0) * (t.unit_cost or 0) for t in ctx.of(RECEIVE, p)) for p in (False, True)))
+        case "writeoff_units":
+            return _kpi(*(sum(t.units or 0 for t in ctx.of(WRITEOFF, p)) for p in (False, True)))
+        case "writeoff_value":
+            return _kpi(*(sum((t.units or 0) * (t.unit_cost or 0) for t in ctx.of(WRITEOFF, p)) for p in (False, True)),
+                        calc=[("Units written off", sum(t.units or 0 for t in ctx.of(WRITEOFF)), "number")])
+        case "shrinkage_value":
+            def shrink(prev):
+                return sum(-t.difference * (t.unit_cost or 0) for t in ctx.txs(prev)
+                           if t.movement in (STOCKTAKE, "count") and t.difference < 0)
+            return _kpi(shrink(False), shrink(True))
+        case "writeoffs_by_reason":
+            c = Counter()
+            for t in ctx.of(WRITEOFF):
+                c[(t.subtype or "other").capitalize()] += t.units or 0
+            return _breakdown(c)
+        case "expiring_count" | "expiring_value" | "expired_units" | "expiring_table":
+            from datetime import date as _date
+
+            today, days = _date.today(), ctx.expiry_days()
+            soon = sorted((lot for lot in ctx.lots() if lot.expiry_date and (lot.expiry_date - today).days <= days),
+                          key=lambda lot: lot.expiry_date)
+            items_by_id = {i.id: i for i in items()}
+            if metric == "expiring_count":
+                return _kpi(len(soon), calc=[("Warning period (days)", days, "number")])
+            if metric == "expiring_value":
+                return _kpi(sum(lot.quantity * (items_by_id[lot.item_id].cost_price or 0) for lot in soon))
+            if metric == "expired_units":
+                return _kpi(sum(lot.quantity for lot in soon if lot.expiry_date < today))
+            rows = [[items_by_id[lot.item_id].display_name, lot.location.name if lot.location else "",
+                     lot.lot_code or "", lot.expiry_date.isoformat(), (lot.expiry_date - today).days, lot.quantity,
+                     _r(lot.quantity * (items_by_id[lot.item_id].cost_price or 0))] for lot in soon]
+            return _table(["Item", "Location", "Batch", "Expires", "Days left", "Units", "Stock value"], rows, ctx)
         case "movements_by_user":
             return _breakdown(Counter(_user(t) for t in ctx.txs()))
         case "movements_table":
-            rows = [[_aware(t.created_at).strftime("%Y-%m-%d %H:%M"), t.item_name, t.difference,
-                     t.new_quantity, "AI recognition" if t.op_type == "recognition" else "Manual",
-                     _user(t), t.reason] for t in reversed(ctx.txs()[-100:])]
+            rows = [[_aware(t.created_at).strftime("%Y-%m-%d %H:%M"), t.item_name,
+                     t.difference if t.movement != "transfer" else t.units or 0, t.new_quantity,
+                     MOVEMENT_LABEL.get(t.movement or "adjust", t.movement), _user(t), t.reason]
+                    for t in reversed(ctx.txs()[-100:])]
             return _table(["Date", "Item", "Change", "New quantity", "Type", "User", "Reason"], rows, ctx)
         # ---- low stock
         case "low_stock_count":

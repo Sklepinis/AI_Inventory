@@ -7,6 +7,7 @@ _tmp = tempfile.mkdtemp()
 os.environ["DATABASE_URL"] = f"sqlite:///{_tmp}/test.db"
 os.environ["UPLOAD_DIR"] = f"{_tmp}/uploads"
 os.environ["PRELOAD_MODEL"] = "false"
+os.environ["SCHEDULER_ENABLED"] = "false"  # background jobs are tested by calling them directly
 
 import pytest
 from fastapi.testclient import TestClient
@@ -330,7 +331,12 @@ def test_profile_edit_password_and_avatar(client):
 
     assert u.post("/api/auth/me/password", json={"current_password": "bloga", "new_password": "new-password-1"}).status_code == 400
     assert u.post("/api/auth/me/password", json={"current_password": "password-one1", "new_password": "short"}).status_code == 422
-    assert u.post("/api/auth/me/password", json={"current_password": "password-one1", "new_password": "new-password-1"}).status_code == 204
+    r = u.post("/api/auth/me/password", json={"current_password": "password-one1", "new_password": "new-password-1"})
+    assert r.status_code == 200 and r.json()["access_token"]
+    # the old sign-in stops working (other devices are signed out); the new token works
+    assert u.get("/api/auth/me").status_code == 401
+    u.headers["Authorization"] = f"Bearer {r.json()['access_token']}"
+    assert u.get("/api/auth/me").status_code == 200
     assert login(client, "jonas.p@example.com", "password-one1").status_code == 401
     assert login(client, "jonas.p@example.com", "new-password-1").status_code == 200
 

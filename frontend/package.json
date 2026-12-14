@@ -11,17 +11,19 @@
     "e2e": "playwright test"
   },
   "dependencies": {
-    "@zxing/browser": "^0.1.5",
-    "@zxing/library": "^0.21.3",
     "axios": "^1.21.1",
+    "barcode-detector": "3.2.4",
     "lucide-react": "^1.80.0",
+    "qrcode": "^1.5.4",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-router-dom": "^6.30.6"
+    "react-router-dom": "^6.30.6",
+    "zxing-wasm": "3.1.7"
   },
   "devDependencies": {
     "@playwright/test": "^1.49.1",
     "@types/node": "^26.6.10",
+    "@types/qrcode": "^1.5.5",
     "@types/react": "^18.3.3",
     "@types/react-dom": "^18.3.0",
     "@vitejs/plugin-react": "^4.3.1",

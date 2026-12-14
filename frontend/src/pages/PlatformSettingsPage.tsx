@@ -1,6 +1,9 @@
-import { CheckCircle2, CircleAlert, GraduationCap, Terminal } from "lucide-react";
-import { useEffect, useState } from "react";
+import { CheckCircle2, ChevronDown, CircleAlert, GraduationCap, Inbox, Paperclip, Send, ShieldCheck, Terminal } from "lucide-react";
+import { Fragment, useEffect, useState } from "react";
+import { Switch } from "../components/controls";
 import { ErrorBanner, Field, PageHeader } from "../components/ui";
+import { useAuth } from "../hooks/useAuth";
+import { fmtDate } from "../services/api";
 import { errMsg, http } from "../services/api";
 
 interface ModelState { model_weights: string; active: string; loaded: boolean; error: string | null }
@@ -52,6 +55,9 @@ export default function PlatformSettingsPage() {
         )}
       </div>
 
+      <SecurityPanel />
+      <EmailPanel />
+
       {learn && (
         <section className="card mt-6 p-5">
           <div className="flex items-start gap-3">
@@ -97,5 +103,84 @@ export default function PlatformSettingsPage() {
         </section>
       )}
     </>
+  );
+}
+
+/** Two-factor sign-in policy for administrators. */
+function SecurityPanel() {
+  const { user } = useAuth();
+  const [on, setOn] = useState<boolean | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => { http.get("/api/platform/security").then((r) => setOn(r.data.require_admin_2fa)).catch(() => {}); }, []);
+  async function set(v: boolean) {
+    setError("");
+    try { setOn((await http.put("/api/platform/security", { require_admin_2fa: v })).data.require_admin_2fa); } catch (e) { setError(errMsg(e)); }
+  }
+  if (on === null) return null;
+  return (
+    <section className="card mt-6 space-y-3 p-5">
+      <h2 className="flex items-center gap-2"><ShieldCheck className="h-4 w-4 text-slate-400" /> Security</h2>
+      <ErrorBanner message={error} onClose={() => setError("")} />
+      <Switch checked={on} onChange={set} label="Require two-factor sign-in for administrators"
+              hint={`Administrators (and you) must use an authenticator app; until they set it up they only see the setup screen.${user?.totp_enabled ? "" : " Turn it on for your own account first (your profile)."}`} />
+    </section>
+  );
+}
+
+interface Mail { id: number; to: string; subject: string; kind: string; status: string; error: string | null; organization: string | null; created_at: string; body: string; attachment_name: string | null }
+
+/** Every e-mail the platform sent - or kept, when no mail server is configured. */
+function EmailPanel() {
+  const [data, setData] = useState<{ configured: boolean; messages: Mail[] } | null>(null);
+  const [open, setOpen] = useState<number | null>(null);
+  const [to, setTo] = useState("");
+  const [note, setNote] = useState("");
+  const load = () => http.get("/api/platform/emails").then((r) => setData(r.data)).catch(() => {});
+  useEffect(() => { load(); }, []);
+  async function test(e: React.FormEvent) {
+    e.preventDefault(); setNote("");
+    try { const r = await http.post("/api/platform/emails/test", { to }); setNote(r.data.configured ? (r.data.sent ? "Sent." : "Queued - see the status below.") : "Kept in the outbox (no mail server configured)."); load(); }
+    catch (err) { setNote(errMsg(err)); }
+  }
+  if (!data) return null;
+  const tone: Record<string, string> = { sent: "bg-emerald-50 text-emerald-700", stored: "bg-slate-100 text-slate-600", queued: "bg-amber-50 text-amber-800", failed: "bg-red-50 text-red-700" };
+  return (
+    <section className="card mt-6 p-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="flex items-center gap-2"><Inbox className="h-4 w-4 text-slate-400" /> E-mail</h2>
+          <p className="mt-1 text-sm text-slate-500">{data.configured
+            ? "A mail server is configured: password resets, alerts and scheduled reports are sent."
+            : "No mail server yet (SMTP_HOST in .env). E-mails are kept here instead, so nothing is lost - e.g. password reset links can be passed on by hand."}</p>
+        </div>
+        <form onSubmit={test} className="flex gap-2">
+          <input className="input !py-2" type="email" required placeholder="you@example.com" value={to} onChange={(e) => setTo(e.target.value)} aria-label="Test e-mail address" />
+          <button className="btn shrink-0"><Send className="h-4 w-4" /> Test</button>
+        </form>
+      </div>
+      {note && <p className="mt-2 text-sm text-slate-600">{note}</p>}
+      <div className="mt-4 overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="table-head"><tr><th className="th">When</th><th className="th">To</th><th className="th">Subject</th><th className="th">Kind</th><th className="th">Status</th><th className="th" /></tr></thead>
+          <tbody className="divide-y divide-slate-100/80">
+            {data.messages.map((m) => <Fragment key={m.id}>
+              <tr className="cursor-pointer hover:bg-slate-50/70" onClick={() => setOpen(open === m.id ? null : m.id)}>
+                <td className="td whitespace-nowrap text-slate-500">{fmtDate(m.created_at)}</td>
+                <td className="td">{m.to}{m.organization && <span className="block text-xs text-slate-400">{m.organization}</span>}</td>
+                <td className="td max-w-[320px] truncate">{m.attachment_name && <Paperclip className="mr-1 inline h-3.5 w-3.5 text-slate-400" />}{m.subject}</td>
+                <td className="td text-slate-500">{m.kind.replace("_", " ")}</td>
+                <td className="td"><span className={`pill ${tone[m.status] ?? ""}`}>{m.status}</span></td>
+                <td className="td"><ChevronDown className={`h-4 w-4 text-slate-400 transition ${open === m.id ? "rotate-180" : ""}`} /></td>
+              </tr>
+              {open === m.id && <tr className="anim-fade"><td colSpan={6} className="bg-slate-50/60 px-4 py-3">
+                {m.error && <p className="mb-2 text-xs text-red-700">{m.error}</p>}
+                <pre className="whitespace-pre-wrap break-words font-sans text-xs text-slate-700">{m.body}</pre>
+              </td></tr>}
+            </Fragment>)}
+          </tbody>
+        </table>
+        {!data.messages.length && <p className="py-6 text-center text-sm text-slate-500">No e-mails yet.</p>}
+      </div>
+    </section>
   );
 }

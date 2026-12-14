@@ -4,7 +4,8 @@ from ..config import settings as env
 from ..models import AppSetting, Organization
 from ..tenancy import get_org
 
-ORG_KEYS = ("confidence_threshold", "max_image_px", "known_only", "min_area_pct")
+ORG_KEYS = ("confidence_threshold", "max_image_px", "known_only", "min_area_pct", "count_decrease_is_sale",
+            "expiry_warning_days", "digest_hour")
 GLOBAL_KEYS = ("model_weights",)  # one AI model for the whole platform (owner only)
 
 
@@ -20,6 +21,10 @@ def get_settings(db: Session, org_id: int | None = None) -> dict:
         "model_weights": rows.get("model_weights", env.yolo_model_path),
         "known_only": bool(own.get("known_only", True)),
         "min_area_pct": float(own.get("min_area_pct", 1.0)),
+        # an AI count lower than the stock: the difference was sold (else: recorded as a count correction)
+        "count_decrease_is_sale": bool(own.get("count_decrease_is_sale", True)),
+        "expiry_warning_days": int(own.get("expiry_warning_days", 30)),
+        "digest_hour": int(own.get("digest_hour", 7)),
     }
 
 

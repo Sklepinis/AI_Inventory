@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { expect, Page, test } from "@playwright/test";
 
 /** End-to-end: owner -> organization -> admin -> access role -> limited user, inventory, reports. */
@@ -200,4 +201,100 @@ test("the audit log records changes with before and after", async ({ page }) => 
   await page.goto("/audit");
   await page.getByLabel("Organization", { exact: true }).selectOption({ label: "E2E Shop" });
   await expect(page.getByRole("cell", { name: "E2E Shop" }).first()).toBeVisible();
+});
+
+// ---- stock operations, stock-take, two-factor sign-in, password reset
+
+/** RFC 6238 code, like an authenticator app */
+function totp(secret: string, at = Date.now()): string {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  let bits = "";
+  for (const ch of secret.replace(/\s|=/g, "").toUpperCase()) bits += alphabet.indexOf(ch).toString(2).padStart(5, "0");
+  const key = Buffer.from(bits.match(/.{8}/g)!.map((b) => parseInt(b, 2)));
+  const counter = Buffer.alloc(8); counter.writeBigUInt64BE(BigInt(Math.floor(at / 1000 / 30)));
+  const mac = createHmac("sha1", key).update(counter).digest();
+  const o = mac[mac.length - 1] & 0xf;
+  return String((mac.readUInt32BE(o) & 0x7fffffff) % 1_000_000).padStart(6, "0");
+}
+
+test("receive a dated batch and see it in Expiring soon", async ({ page }) => {
+  await signIn(page, ADMIN);
+  await page.goto("/inventory");
+  await page.getByRole("button", { name: "Stock of Hammer", exact: true }).click();
+  const panel = page.getByRole("dialog", { name: "Stock: Hammer" });
+  await panel.getByRole("button", { name: "Receive" }).click();
+  await panel.getByLabel(/^Quantity/).fill("5");
+  await panel.getByLabel(/Batch/).fill("H-77");
+  const soon = new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10);
+  await panel.getByLabel(/Expiry date/).fill(soon);
+  await panel.getByLabel(/Supplier/).fill("Tool Wholesale");
+  await panel.getByRole("button", { name: /^Receive 5/ }).click();
+  await expect(panel.getByText("Received 5")).toBeVisible();
+  await expect(panel.getByText("Batch H-77", { exact: true })).toBeVisible();
+  await panel.getByRole("button", { name: "Write off" }).click();
+  await panel.getByRole("button", { name: "damaged" }).click();
+  await panel.getByRole("button", { name: /^Write off 1/ }).click();
+  await expect(panel.getByText(/Wrote off 1/)).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  await page.goto("/expiring");
+  await expect(page.getByRole("cell", { name: "H-77" })).toBeVisible();
+  await page.goto("/inventory-history");
+  await expect(page.getByText("Written off").first()).toBeVisible();
+  await expect(page.getByText(/Tool Wholesale/).first()).toBeVisible();
+});
+
+test("stock-take: count, see the difference, apply", async ({ page }) => {
+  await signIn(page, ADMIN);
+  await page.goto("/stocktakes");
+  await page.getByRole("button", { name: "New stock-take" }).click();
+  await page.getByRole("button", { name: "Start counting" }).click();
+  await expect(page.getByRole("heading", { name: /Stock-take #/ })).toBeVisible();
+  const input = page.getByLabel("Counted Hammer", { exact: true });
+  const expected = Number(await page.getByRole("row", { name: /^Hammer/ }).getByRole("cell").nth(1).innerText().then((t) => t.split(" ")[0]));
+  await input.fill(String(expected - 1));
+  await expect(page.getByRole("row", { name: /^Hammer/ }).getByText("-1")).toBeVisible();
+  await page.getByRole("button", { name: "Apply counts" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Apply" }).click();
+  await expect(page.getByText("applied", { exact: true })).toBeVisible();
+});
+
+test("two-factor sign-in with an authenticator code", async ({ page }) => {
+  await signIn(page, USER);
+  await page.goto("/profile");
+  await page.getByRole("button", { name: "Turn on" }).click();
+  const keyBox = page.getByRole("dialog").locator("code").first();
+  await expect(keyBox).toHaveText(/[A-Z2-7]{4}/); // loaded
+  const key = (await keyBox.innerText()).replace(/\s/g, "");
+  await page.getByLabel("Code from the app").fill(totp(key));
+  await page.getByRole("button", { name: "Turn on" }).last().click();
+  await expect(page.getByText("Two-factor sign-in is on.")).toBeVisible();
+  await page.getByRole("button", { name: /I saved them/ }).click();
+
+  await page.evaluate(() => localStorage.clear());
+  await page.goto("/");
+  await page.getByLabel("Email").fill(USER.email);
+  await page.locator('input[type="password"]').fill(USER.password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("heading", { name: "Two-factor sign-in" })).toBeVisible();
+  await page.getByLabel("Code").fill("000000");
+  await page.getByRole("button", { name: "Verify" }).click();
+  await expect(page.getByText(/not correct/)).toBeVisible();
+  await page.getByLabel("Code").fill(totp(key));
+  await page.getByRole("button", { name: "Verify" }).click();
+  await expect(page.getByRole("button", { name: "Account menu" })).toBeVisible();
+});
+
+test("forgot password sends a reset link", async ({ page }) => {
+  await page.goto("/");
+  await page.evaluate(() => localStorage.clear());
+  await page.goto("/");
+  await page.getByRole("button", { name: "Forgot password?" }).click();
+  await page.getByLabel("Email").fill(ADMIN.email);
+  await page.getByRole("button", { name: "Send reset link" }).click();
+  await expect(page.getByRole("heading", { name: "Check your e-mail" })).toBeVisible();
+  // the owner sees it in the outbox (no mail server in the test)
+  await signIn(page, OWNER);
+  await page.goto("/settings");
+  await expect(page.getByRole("cell", { name: "Reset your AI Inventory password" })).toBeVisible();
 });

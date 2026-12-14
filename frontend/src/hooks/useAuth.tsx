@@ -11,7 +11,11 @@ interface Auth {
   isOwner: boolean;
   /** does the user have at least `level` on a tab/view key, e.g. can("inventory.prices") */
   can: (key: string, level?: Level) => boolean;
-  login: (email: string, password: string) => Promise<void>;
+  /** resolves to an mfa token when the account uses two-factor sign-in (then call loginCode) */
+  login: (email: string, password: string) => Promise<string | null>;
+  loginCode: (mfaToken: string, code: string) => Promise<void>;
+  /** after a password change: the new session token */
+  setSession: (token: string, user: Me) => void;
   logout: () => void; setUser: (u: Me) => void; refresh: () => Promise<void>;
 }
 const AuthCtx = createContext<Auth>(null!);
@@ -30,18 +34,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     refresh().catch(() => setToken(null)).finally(() => setLoading(false));
   }, [logout, refresh]);
 
+  const setSession = useCallback((token: string, u: Me) => { setToken(token); setUser(u); }, []);
   const login = useCallback(async (email: string, password: string) => {
     const r = await http.post("/api/auth/login", { email, password });
-    setToken(r.data.access_token);
-    setUser(r.data.user);
-  }, []);
+    if (r.data.mfa_required) return r.data.mfa_token as string;
+    setSession(r.data.access_token, r.data.user);
+    return null;
+  }, [setSession]);
+  const loginCode = useCallback(async (mfaToken: string, code: string) => {
+    const r = await http.post("/api/auth/login/2fa", { mfa_token: mfaToken, code: code.trim() });
+    setSession(r.data.access_token, r.data.user);
+  }, [setSession]);
 
   const can = useCallback((key: string, level: Level = VIEW) => (user?.permissions[key] ?? 0) >= level, [user]);
   const isOwner = user?.role === "owner";
   const isAdmin = user?.role === "admin" || isOwner;
 
   return (
-    <AuthCtx.Provider value={{ user, loading, isAdmin, isOwner, can, login, logout, setUser, refresh }}>
+    <AuthCtx.Provider value={{ user, loading, isAdmin, isOwner, can, login, loginCode, setSession, logout, setUser, refresh }}>
       {children}
     </AuthCtx.Provider>
   );

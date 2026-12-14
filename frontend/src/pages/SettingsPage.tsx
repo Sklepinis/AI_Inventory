@@ -16,15 +16,20 @@ export default function SettingsPage() {
   const [weights, setWeights] = useState("");
   const [known, setKnown] = useState(true);
   const [minArea, setMinArea] = useState(1);
+  const [countIsSale, setCountIsSale] = useState(true);
+  const [expiryDays, setExpiryDays] = useState(30);
+  const [digestHour, setDigestHour] = useState(7);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
 
-  const apply = (d: Settings) => { setS(d); setConf(d.confidence_threshold); setPx(d.max_image_px); setWeights(d.model_weights); setKnown(d.known_only); setMinArea(d.min_area_pct); };
+  const apply = (d: Settings) => { setS(d); setConf(d.confidence_threshold); setPx(d.max_image_px); setWeights(d.model_weights); setKnown(d.known_only); setMinArea(d.min_area_pct);
+    setCountIsSale(d.count_decrease_is_sale); setExpiryDays(d.expiry_warning_days); setDigestHour(d.digest_hour); };
   useEffect(() => { http.get("/api/settings").then((r) => apply(r.data)).catch((e) => setError(errMsg(e))); }, []);
 
   async function save(e: React.FormEvent) {
     e.preventDefault(); setError(""); setSaved(false);
-    try { apply((await http.put("/api/settings", { confidence_threshold: conf, max_image_px: px, model_weights: weights.trim(), known_only: known, min_area_pct: minArea })).data); setSaved(true); }
+    try { apply((await http.put("/api/settings", { confidence_threshold: conf, max_image_px: px, model_weights: weights.trim(), known_only: known, min_area_pct: minArea,
+      count_decrease_is_sale: countIsSale, expiry_warning_days: expiryDays, digest_hour: digestHour })).data); setSaved(true); }
     catch (err) { setError(errMsg(err)); }
   }
 
@@ -44,6 +49,15 @@ export default function SettingsPage() {
           <Slider label="Ignore objects smaller than" value={minArea} min={0} max={20} step={0.5} onChange={setMinArea}
                   format={(v) => (v === 0 ? "off" : `${v}% of image`)} marks={[[0, "off"], [10, "10%"], [20, "20%"]]}
                   hint="Removes tiny background objects. 0 keeps everything the model finds." />
+          <Switch checked={countIsSale} onChange={setCountIsSale} label="A lower AI count means the difference was sold"
+                  hint="On: confirming a recognition that counts fewer units than in stock records a sale. Off: it is recorded as a count correction (shrinkage)." />
+          <h2 className="!mt-6">Stock & e-mails</h2>
+          <Slider label="Warn about expiry" value={expiryDays} min={1} max={180} onChange={setExpiryDays}
+                  format={(v) => `${v} days ahead`} marks={[[1, "1 d"], [90, "90"], [180, "180 d"]]}
+                  hint="Batches expiring within this period appear in Expiring soon, in the reports and in the daily e-mail." />
+          <Slider label="Daily summary e-mail" value={digestHour} min={0} max={23} onChange={setDigestHour}
+                  format={(v) => `after ${String(v).padStart(2, "0")}:00 UTC`} marks={[[0, "00"], [12, "12"], [23, "23"]]}
+                  hint="Low stock, expiring batches and recognitions to confirm - each person chooses what they get in their profile." />
           <Field label="Maximum image dimension (px)">
             <input className="input" type="number" min={320} max={4608} value={px} onChange={(e) => setPx(Number(e.target.value))} />
           </Field>

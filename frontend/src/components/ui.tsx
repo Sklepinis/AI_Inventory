@@ -1,5 +1,6 @@
 import { AlertTriangle, Loader2, X } from "lucide-react";
 import { ReactNode, useEffect } from "react";
+import { createPortal } from "react-dom";
 import { OpStatus } from "../types";
 
 export function PageHeader({ title, subtitle, actions }: {
@@ -51,7 +52,9 @@ export function Modal({ title, onClose, children, wide }: {
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   }, [onClose]);
-  return (
+  // rendered at the end of <body>: a parent with a blur, transform or animation (the header, a page
+  // fading in) would otherwise become the box the overlay is positioned in, instead of the screen
+  return createPortal(
     <div className="anim-fade fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-0 backdrop-blur-sm sm:items-center sm:p-4"
          onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div role="dialog" aria-modal aria-label={title}
@@ -62,7 +65,8 @@ export function Modal({ title, onClose, children, wide }: {
         </div>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

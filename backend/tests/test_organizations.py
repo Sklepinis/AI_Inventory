@@ -9,6 +9,7 @@ if "app.main" not in sys.modules:  # running this file on its own
     os.environ["DATABASE_URL"] = f"sqlite:///{_tmp}/test.db"
     os.environ["UPLOAD_DIR"] = f"{_tmp}/uploads"
     os.environ["PRELOAD_MODEL"] = "false"
+    os.environ["SCHEDULER_ENABLED"] = "false"
 
 import pytest
 from fastapi.testclient import TestClient

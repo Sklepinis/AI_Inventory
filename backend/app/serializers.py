@@ -20,7 +20,13 @@ def user_out(u: User) -> UserOut:
 
 def me_out(u: User) -> MeOut:
     """The signed-in user, with the effective level of every tab and view."""
-    return MeOut(**_user_fields(u), permissions=effective(u))
+    from sqlalchemy.orm import object_session
+
+    from .security import two_factor_required
+
+    db = object_session(u)
+    return MeOut(**_user_fields(u), permissions=effective(u), totp_enabled=bool(u.totp_enabled),
+                 mfa_setup_required=two_factor_required(db, u) if db else False)
 
 
 def item_out(i: InventoryItem, prices: bool = False, variants: int = 0) -> ItemOut:
@@ -46,7 +52,10 @@ def tx_out(c: InventoryTransaction, prices: bool = False) -> TransactionOut:
         new_quantity=c.new_quantity, difference=c.difference, op_type=c.op_type,
         reason=c.reason, operation_id=c.operation_id,
         user_name=(c.user.name or c.user.email) if c.user else None,
-        unit_price=c.unit_price if prices else None, created_at=c.created_at)
+        unit_price=c.unit_price if prices else None, movement=c.movement or "adjust", subtype=c.subtype,
+        units=c.units, location_name=c.location.name if c.location else None,
+        to_location_name=c.to_location.name if c.to_location else None,
+        lot_code=c.lot_code, expiry_date=c.expiry_date, reference=c.reference, created_at=c.created_at)
 
 
 def op_out(op: RecognitionOperation, cats: dict[int, Category]) -> OperationOut:

@@ -1,11 +1,14 @@
-import { Boxes, Eye, EyeOff, Loader2, LogIn, ScanSearch, ShieldCheck, Smartphone } from "lucide-react";
+import { ArrowLeft, Boxes, Eye, EyeOff, KeyRound, Loader2, LogIn, Mail, ScanSearch, ShieldCheck, Smartphone } from "lucide-react";
 import { useState } from "react";
 import { ErrorBanner } from "../components/ui";
 import { useAuth } from "../hooks/useAuth";
-import { errMsg } from "../services/api";
+import { errMsg, http } from "../services/api";
 
 export default function LoginPage() {
-  const { login } = useAuth();
+  const { login, loginCode } = useAuth();
+  const [step, setStep] = useState<"password" | "code" | "forgot" | "sent">("password");
+  const [mfa, setMfa] = useState("");
+  const [code, setCode] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [show, setShow] = useState(false);
@@ -14,7 +17,18 @@ export default function LoginPage() {
 
   async function submit(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setError("");
-    try { await login(email.trim(), password); } catch (err) { setError(errMsg(err)); } finally { setBusy(false); }
+    try {
+      const token = await login(email.trim(), password);
+      if (token) { setMfa(token); setStep("code"); }
+    } catch (err) { setError(errMsg(err)); } finally { setBusy(false); }
+  }
+  async function submitCode(e: React.FormEvent) {
+    e.preventDefault(); setBusy(true); setError("");
+    try { await loginCode(mfa, code); } catch (err) { setError(errMsg(err)); setCode(""); } finally { setBusy(false); }
+  }
+  async function forgot(e: React.FormEvent) {
+    e.preventDefault(); setBusy(true); setError("");
+    try { await http.post("/api/auth/forgot", { email: email.trim() }); setStep("sent"); } catch (err) { setError(errMsg(err)); } finally { setBusy(false); }
   }
 
   return (
@@ -38,7 +52,33 @@ export default function LoginPage() {
       </aside>
 
       <main className="grid place-items-center p-6">
-        <form onSubmit={submit} className="card w-full max-w-md space-y-5 p-8">
+        {step === "code" && (
+          <form key="code" onSubmit={submitCode} className="card anim-zoom w-full max-w-md space-y-5 p-8">
+            <span className="grid h-12 w-12 place-items-center rounded-2xl text-white" style={{ background: "var(--hero)" }}><KeyRound className="h-6 w-6" /></span>
+            <div><h1>Two-factor sign-in</h1><p className="mt-1 text-sm text-slate-500">Enter the 6-digit code from your authenticator app - or one of your recovery codes.</p></div>
+            <ErrorBanner message={error} />
+            <input className="input text-center font-mono text-2xl tracking-[0.4em]" inputMode="numeric" autoComplete="one-time-code" autoFocus required
+                   maxLength={20} value={code} onChange={(e) => setCode(e.target.value)} aria-label="Code" placeholder="123456" />
+            <button className="btn btn-primary w-full !py-2.5" disabled={busy || code.trim().length < 6}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />} Verify</button>
+            <button type="button" className="flex w-full items-center justify-center gap-1.5 text-sm text-slate-500 hover:text-slate-800" onClick={() => { setStep("password"); setError(""); }}><ArrowLeft className="h-4 w-4" /> Back</button>
+          </form>
+        )}
+        {(step === "forgot" || step === "sent") && (
+          <form key="forgot" onSubmit={forgot} className="card anim-zoom w-full max-w-md space-y-5 p-8">
+            <span className="grid h-12 w-12 place-items-center rounded-2xl text-white" style={{ background: "var(--hero)" }}><Mail className="h-6 w-6" /></span>
+            {step === "sent" ? <>
+              <div><h1>Check your e-mail</h1><p className="mt-1 text-sm text-slate-500">If an account exists for <b>{email}</b>, we sent a link to choose a new password. It works for 1 hour.</p></div>
+            </> : <>
+              <div><h1>Forgot your password?</h1><p className="mt-1 text-sm text-slate-500">Enter your e-mail and we will send you a link to choose a new one.</p></div>
+              <ErrorBanner message={error} />
+              <label className="block"><span className="label">Email</span>
+                <input className="input" type="email" autoComplete="username" autoFocus required value={email} onChange={(e) => setEmail(e.target.value)} /></label>
+              <button className="btn btn-primary w-full !py-2.5" disabled={busy}>{busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mail className="h-4 w-4" />} Send reset link</button>
+            </>}
+            <button type="button" className="flex w-full items-center justify-center gap-1.5 text-sm text-slate-500 hover:text-slate-800" onClick={() => { setStep("password"); setError(""); }}><ArrowLeft className="h-4 w-4" /> Back to sign in</button>
+          </form>
+        )}
+        {step === "password" && <form key="password" onSubmit={submit} className="card w-full max-w-md space-y-5 p-8">
           <div className="lg:hidden flex items-center gap-2 font-semibold text-slate-900"><span className="grid h-9 w-9 place-items-center rounded-xl text-white" style={{ background: "var(--hero)" }}><Boxes className="h-[18px] w-[18px]" /></span>AI Inventory</div>
           <div><h1>Welcome back</h1><p className="mt-1 text-sm text-slate-500">Sign in to your account</p></div>
           <ErrorBanner message={error} />
@@ -53,8 +93,11 @@ export default function LoginPage() {
           <button className="btn btn-primary w-full !py-2.5" disabled={busy}>
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <LogIn className="h-4 w-4" />} Sign in
           </button>
-          <p className="text-center text-xs text-slate-400">Accounts are created by an administrator.</p>
-        </form>
+          <div className="flex items-center justify-between text-xs">
+            <span className="text-slate-400">Accounts are created by an administrator.</span>
+            <button type="button" className="font-medium text-brand-700 hover:underline" onClick={() => { setStep("forgot"); setError(""); }}>Forgot password?</button>
+          </div>
+        </form>}
       </main>
     </div>
   );

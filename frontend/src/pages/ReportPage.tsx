@@ -1,11 +1,12 @@
 import {
-  ArrowDown, ArrowDownRight, ArrowLeft, ArrowUp, ArrowUpRight, Download, EyeOff, LayoutGrid, Lock, Pencil, Plus, Printer,
+  ArrowDown, ArrowDownRight, ArrowLeft, ArrowUp, ArrowUpRight, Download, EyeOff, LayoutGrid, Lock, Mail, Pencil, Plus, Printer,
   RotateCcw, Save, Search, Trash2, X,
 } from "lucide-react";
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { AreaChart, BarList, ColumnChart, DonutChart } from "../components/charts";
 import { CountUp, Skeleton } from "../components/controls";
+import ScheduleModal from "../components/ScheduleModal";
 import WidgetExplain from "../components/WidgetExplain";
 import { ErrorBanner, Modal, Spinner } from "../components/ui";
 import { useCatalog } from "../hooks/useCatalog";
@@ -46,6 +47,7 @@ export default function ReportPage() {
   const [filters, setFilters] = useState<Filters | null>(null);
   const [draft, setDraft] = useState<{ name: string; description: string; config: ReportConfig } | null>(null);
   const [adding, setAdding] = useState(false);
+  const [scheduling, setScheduling] = useState(false);
   const [error, setError] = useState("");
   const req = useRef(0);
 
@@ -138,6 +140,7 @@ export default function ReportPage() {
             <button className="btn" onClick={() => exp("xlsx")}><Download className="h-4 w-4" /> Excel</button>
             <button className="btn" onClick={() => exp("csv")}><Download className="h-4 w-4" /> CSV</button>
             <button className="btn" onClick={() => window.print()}><Printer className="h-4 w-4" /> Print / PDF</button>
+            <button className="btn" onClick={() => setScheduling(true)}><Mail className="h-4 w-4" /> E-mail me</button>
             {report.can_edit && <button className="btn btn-primary" onClick={() => setDraft({ name: report.name, description: report.description, config: structuredClone(report.config) })}><Pencil className="h-4 w-4" /> Customise</button>}
           </>}
         </div>
@@ -209,6 +212,7 @@ export default function ReportPage() {
         {!cfg.widgets.length && <div className="col-span-12 card p-10 text-center text-sm text-slate-500">This report has no widgets.{editing ? " Add one above." : ""}</div>}
       </div>
 
+      {scheduling && <ScheduleModal reportKey={report.key} reportName={report.name} onClose={() => setScheduling(false)} />}
       {adding && draft && (
         <AddWidget metrics={Object.values(metrics)} onClose={() => setAdding(false)}
                    onAdd={(w) => { setCfg({ widgets: [...cfg.widgets, w] }); setAdding(false); }} />

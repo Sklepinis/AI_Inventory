@@ -397,3 +397,91 @@ def training_overview(db: Session = Depends(get_db)):
         "minimum": training_service.MIN_PER_CLASS,
         "command": "python -m training all --config training/configs/learn.yaml",
     }
+
+
+# ---- e-mail outbox and security (platform owner)
+@router.get("/emails")
+def emails(limit: int = Query(50, ge=1, le=200), db: Session = Depends(get_db)):
+    """The latest e-mails (sent, or kept here when no mail server is configured)."""
+    from ..models import EmailMessage
+    from ..services import mailer
+
+    orgs = {o.id: o.name for o in db.scalars(select(Organization))}
+    rows = db.scalars(select(EmailMessage).order_by(EmailMessage.id.desc()).limit(limit))
+    return {
+        "configured": mailer.configured(),
+        "messages": [
+            {
+                "id": m.id,
+                "to": m.to,
+                "subject": m.subject,
+                "kind": m.kind,
+                "status": m.status,
+                "error": m.error,
+                "organization": orgs.get(m.organization_id),
+                "created_at": m.created_at,
+                "body": m.body,
+                "attachment_name": m.attachment_name,
+            }
+            for m in rows
+        ],
+    }
+
+
+class TestMailIn(BaseModel):
+    to: EmailStr
+
+
+@router.post("/emails/test")
+def test_email(body: TestMailIn, db: Session = Depends(get_db)):
+    from ..services import mailer
+
+    mailer.queue(
+        db,
+        body.to,
+        "AI Inventory test e-mail",
+        "This is a test e-mail from AI Inventory." + mailer.footer(),
+        "test",
+    )
+    db.commit()
+    sent = mailer.flush(db)
+    return {"configured": mailer.configured(), "sent": sent}
+
+
+class SecurityIn(BaseModel):
+    require_admin_2fa: bool
+
+
+@router.get("/security")
+def security(db: Session = Depends(get_db)):
+    from ..models import AppSetting
+
+    row = db.get(AppSetting, "require_admin_2fa")
+    return {"require_admin_2fa": bool(row and row.value == "true")}
+
+
+@router.put("/security")
+def set_security(
+    body: SecurityIn, request: Request, db: Session = Depends(get_db), owner: User = Depends(owner_only)
+):
+    from ..models import AppSetting
+
+    if body.require_admin_2fa and not owner.totp_enabled:
+        raise HTTPException(409, "Turn on two-factor sign-in for your own account first (your profile)")
+    row = db.get(AppSetting, "require_admin_2fa") or AppSetting(key="require_admin_2fa", value="false")
+    before = row.value
+    row.value = "true" if body.require_admin_2fa else "false"
+    db.add(row)
+    db.commit()
+    if before != row.value:
+        audit.record(
+            db,
+            owner,
+            "platform.security",
+            None,
+            f"Two-factor sign-in for administrators {'required' if body.require_admin_2fa else 'optional'}",
+            {"require_admin_2fa": [before == "true", body.require_admin_2fa]},
+            request,
+            entity_type="Platform",
+        )
+    return {"require_admin_2fa": body.require_admin_2fa}

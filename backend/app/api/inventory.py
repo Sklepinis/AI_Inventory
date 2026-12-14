@@ -14,6 +14,7 @@ from ..schemas import AdjustIn, ItemIn, ItemOut, ItemPage, ItemUpdate
 from ..security import current_user
 from ..serializers import item_out
 from ..services import audit
+from ..services.barcodes import find_item
 from ..services.image_service import ImageError, ImageService
 from ..services.inventory_service import InventoryService
 
@@ -139,10 +140,7 @@ def low_stock(db: Session = Depends(get_db), user: User = Depends(current_user))
 @router.get("/barcode/{code}", response_model=ItemOut)
 def by_barcode(code: str, db: Session = Depends(get_db), user: User = Depends(viewer)):
     """The item with this barcode (or SKU) - used after scanning."""
-    code = code.strip()
-    item = db.scalar(select(InventoryItem).where(InventoryItem.barcode == code)) or db.scalar(
-        select(InventoryItem).where(InventoryItem.sku == code)
-    )
+    item = find_item(db, code)  # UPC-A / EAN-13 / UPC-E spellings of one code all match
     if not item:
         raise HTTPException(404, "No item has this barcode yet")
     return _out(item, user, db)
@@ -227,7 +225,12 @@ def adjust(
     if new < 0:
         raise HTTPException(422, f"Only {item.quantity} {item.unit} in stock")
     old = item.quantity
-    InventoryService(db).set_quantity(item, new, body.reason or "Barcode scan", "manual", user_id=user.id)
+    try:
+        InventoryService(db).set_quantity(item, new, body.reason or "Barcode scan", "manual", user_id=user.id,
+                                          movement=body.movement)
+    except ValueError as e:
+        db.rollback()
+        raise HTTPException(422, str(e))
     db.commit()
     if new != old:
         audit.record(

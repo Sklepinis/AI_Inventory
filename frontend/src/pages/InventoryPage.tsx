@@ -1,7 +1,8 @@
-import { ArrowDown, ArrowUp, Barcode, CornerDownRight, Download, ImageOff, Layers, Minus, Pencil, Plus, ScanLine, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Barcode, CornerDownRight, Download, ImageOff, Layers, Minus, Pencil, Plus, ScanLine, Trash2, Warehouse } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import BarcodeScanner from "../components/BarcodeScanner";
+import StockPanel from "../components/StockPanel";
 import { Empty, ErrorBanner, Field, Modal, PageHeader, Pager } from "../components/ui";
 import { EDIT, useAuth } from "../hooks/useAuth";
 import { useCatalog } from "../hooks/useCatalog";
@@ -35,6 +36,7 @@ export default function InventoryPage() {
   const [deleting, setDeleting] = useState<Item | null>(null);
   const [scanning, setScanning] = useState(false);
   const [adjusting, setAdjusting] = useState<Item | null>(null);
+  const [stockOf, setStockOf] = useState<Item | null>(null);
   const [unknownCode, setUnknownCode] = useState<string | null>(null);
   const [error, setError] = useState("");
 
@@ -142,6 +144,7 @@ export default function InventoryPage() {
                 </>}
                 <td className="td whitespace-nowrap text-slate-500">{new Date(i.updated_at).toLocaleDateString("en-GB")}</td>
                 <td className="td whitespace-nowrap text-right">
+                  <button className="btn btn-ghost !p-1.5" onClick={() => setStockOf(i)} aria-label={`Stock of ${i.display_name}`} title="Stock: locations, batches, receive, transfer, write off"><Warehouse className="h-4 w-4" /></button>
                   {canEdit && <button className="btn btn-ghost !p-1.5" onClick={() => setAdjusting(i)} aria-label={`Adjust ${i.display_name}`} title="Quick +/−"><Plus className="h-4 w-4" /></button>}
                   {canEdit && !i.variant_of_id && <button className="btn btn-ghost !p-1.5" title="Add a variant" aria-label={`Add a variant of ${i.name}`}
                     onClick={() => { setPrefill({ name: i.name, category_id: i.category_id, location_id: i.location_id, unit: i.unit, pack_size: i.pack_size, cost_price: i.cost_price, sale_price: i.sale_price, variant_of_id: i.id }); setEditing("new"); }}><Layers className="h-4 w-4" /></button>}
@@ -161,6 +164,7 @@ export default function InventoryPage() {
                   onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load(); }} />
       )}
       {scanning && <BarcodeScanner onResult={onScan} onClose={() => setScanning(false)} />}
+      {stockOf && <StockPanel item={stockOf} locations={locations} onClose={() => setStockOf(null)} onChanged={load} />}
       {adjusting && <QuickAdjust item={adjusting} canEdit={canEdit} onClose={() => setAdjusting(null)} onSaved={() => { setAdjusting(null); load(); }} />}
       {unknownCode && (
         <Modal title="Unknown barcode" onClose={() => setUnknownCode(null)}>
@@ -188,13 +192,14 @@ export default function InventoryPage() {
 /** After a scan (or the + button): add / remove units or set the count. */
 function QuickAdjust({ item, canEdit, onClose, onSaved }: { item: Item; canEdit: boolean; onClose: () => void; onSaved: () => void }) {
   const [delta, setDelta] = useState(1);
+  const [why, setWhy] = useState<"sale" | "writeoff" | "adjust">("sale");
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const after = item.quantity + delta;
   async function save(body: object) {
     setBusy(true); setError("");
-    try { await http.post(`/api/inventory/${item.id}/adjust`, { ...body, reason: reason.trim() || "Barcode scan" }); onSaved(); }
+    try { await http.post(`/api/inventory/${item.id}/adjust`, { ...body, movement: delta < 0 ? why : "receive", reason: reason.trim() || (delta < 0 ? DECREASE_LABEL[why] : "Received") }); onSaved(); }
     catch (e) { setError(errMsg(e)); } finally { setBusy(false); }
   }
   return (
@@ -221,8 +226,9 @@ function QuickAdjust({ item, canEdit, onClose, onSaved }: { item: Item; canEdit:
         <div className="mt-3 flex flex-wrap justify-center gap-1.5">
           {[-10, -5, 5, 10].map((d) => <button key={d} className="btn !px-3 !py-1 text-xs" onClick={() => setDelta(Math.max(-item.quantity, delta + d))}>{d > 0 ? "+" : ""}{d}</button>)}
         </div>
-        <input className="input mt-4" placeholder="Reason (optional), e.g. Delivery, Sold at counter" value={reason} onChange={(e) => setReason(e.target.value)} />
-        {delta < 0 && item.sale_price != null && <p className="mt-2 text-xs text-slate-500">Taking out {-delta} counts as a sale of {fmtMoney(-delta * (item.sale_price ?? 0))} in the reports.</p>}
+        {delta < 0 && <WhyDecrease value={why} onChange={setWhy} className="mt-4" />}
+        <input className="input mt-3" placeholder="Note (optional)" value={reason} onChange={(e) => setReason(e.target.value)} />
+        {delta < 0 && why === "sale" && item.sale_price != null && <p className="mt-2 text-xs text-slate-500">Counts as a sale of {fmtMoney(-delta * (item.sale_price ?? 0))} in the reports.</p>}
         <div className="mt-5 flex justify-end gap-2">
           <button className="btn" onClick={onClose}>Close</button>
           <button className="btn btn-primary" disabled={busy || delta === 0} onClick={() => save({ delta })}>Save {delta > 0 ? "+" : ""}{delta}</button>
@@ -256,6 +262,7 @@ function ItemForm({ item, prefill, categories, locations, onClose, onSaved }: {
   const [bases, setBases] = useState<Item[]>([]);
   const [scan, setScan] = useState(false);
   const [reason, setReason] = useState("");
+  const [why, setWhy] = useState<"sale" | "writeoff" | "adjust">("sale");
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -281,7 +288,8 @@ function ItemForm({ item, prefill, categories, locations, onClose, onSaved }: {
     };
     try {
       const r = item
-        ? await http.put(`/api/inventory/${item.id}`, { ...body, reason: reason || "Manual edit" })
+        ? await http.put(`/api/inventory/${item.id}`, { ...body, reason: reason || (quantity < item.quantity ? DECREASE_LABEL[why] : "Manual edit"),
+            ...(quantity < item.quantity ? { movement: why } : {}) })
         : await http.post("/api/inventory", body);
       if (file) {
         const fd = new FormData(); fd.append("file", file);
@@ -363,11 +371,12 @@ function ItemForm({ item, prefill, categories, locations, onClose, onSaved }: {
         {item && item.quantity !== quantity && (
           <Field label="Reason for quantity change"><input className="input" placeholder="Manual edit" value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
         )}
-        {item && quantity < item.quantity && (
-          <p className="rounded-xl bg-brand-50 px-3 py-2 text-xs text-brand-800">
+        {item && quantity < item.quantity && <>
+          <WhyDecrease value={why} onChange={setWhy} />
+          {why === "sale" && <p className="rounded-xl bg-brand-50 px-3 py-2 text-xs text-brand-800">
             Taking out {item.quantity - quantity} unit(s) counts as a sale{seePrices ? <> of <b>{fmtMoney((item.quantity - quantity) * price)}</b></> : ""} in the reports.
-          </p>
-        )}
+          </p>}
+        </>}
         <Field label="Photo (optional, JPG/PNG up to 10 MB)">
           <input className="input" type="file" accept="image/jpeg,image/png" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
         </Field>
@@ -378,5 +387,22 @@ function ItemForm({ item, prefill, categories, locations, onClose, onSaved }: {
       </form>
       {scan && <BarcodeScanner title="Scan the item's barcode" onResult={(c) => { setBarcode(c); setScan(false); }} onClose={() => setScan(false)} />}
     </Modal>
+  );
+}
+
+const DECREASE_LABEL = { sale: "Sold", writeoff: "Written off", adjust: "Count correction" } as const;
+
+/** When stock goes down: was it sold, written off, or was the number simply wrong? */
+function WhyDecrease({ value, onChange, className = "" }: { value: "sale" | "writeoff" | "adjust"; onChange: (v: "sale" | "writeoff" | "adjust") => void; className?: string }) {
+  return (
+    <div className={className}>
+      <span className="label">What happened to the units?</span>
+      <div className="inline-flex rounded-full bg-slate-100 p-1 text-xs" role="radiogroup" aria-label="What happened">
+        {(Object.keys(DECREASE_LABEL) as (keyof typeof DECREASE_LABEL)[]).map((k) => (
+          <button type="button" key={k} role="radio" aria-checked={value === k} onClick={() => onChange(k)}
+                  className={`rounded-full px-3 py-1.5 font-medium transition ${value === k ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"}`}>{DECREASE_LABEL[k]}</button>
+        ))}
+      </div>
+    </div>
   );
 }

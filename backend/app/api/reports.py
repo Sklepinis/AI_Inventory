@@ -8,8 +8,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import Report, User
+from ..models import Report, ReportSchedule, User
 from ..permissions import EDIT, VIEW, can, require
+from ..schemas import ScheduleIn
 from ..services import audit
 from ..services import report_service as rs
 from ..services.export_service import ExportService
@@ -190,3 +191,91 @@ def export_report(
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{name}.csv"'},
     )
+
+
+# ---- scheduled e-mails of a report (each user manages their own)
+def _sched_out(s: ReportSchedule) -> dict:
+    return {
+        "id": s.id,
+        "report_key": s.report_key,
+        "frequency": s.frequency,
+        "weekday": s.weekday,
+        "day_of_month": s.day_of_month,
+        "hour": s.hour,
+        "format": s.format,
+        "days": s.days,
+        "active": s.active,
+        "last_sent_at": s.last_sent_at,
+        "created_at": s.created_at,
+    }
+
+
+def _own_schedule(db: Session, user: User, key: str, sid: int) -> ReportSchedule:
+    s = db.scalar(
+        select(ReportSchedule).where(
+            ReportSchedule.id == sid, ReportSchedule.report_key == key, ReportSchedule.user_id == user.id
+        )
+    )
+    if not s:
+        raise HTTPException(404, "Schedule not found")
+    return s
+
+
+@router.get("/{key}/schedules")
+def list_schedules(key: str, db: Session = Depends(get_db), user: User = Depends(require("reports"))):
+    _check(user, key)
+    return [
+        _sched_out(s)
+        for s in db.scalars(
+            select(ReportSchedule)
+            .where(ReportSchedule.report_key == key, ReportSchedule.user_id == user.id)
+            .order_by(ReportSchedule.id)
+        )
+    ]
+
+
+@router.post("/{key}/schedules", status_code=201)
+def add_schedule(
+    key: str,
+    body: ScheduleIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require("reports")),
+):
+    _check(user, key)
+    _report(db, key)
+    s = ReportSchedule(report_key=key, user_id=user.id, **body.model_dump())
+    db.add(s)
+    db.commit()
+    audit.record(
+        db,
+        user,
+        "report.schedule",
+        s,
+        f"Scheduled the {key} report ({s.frequency}, {s.format})",
+        request=request,
+    )
+    return _sched_out(s)
+
+
+@router.put("/{key}/schedules/{sid}")
+def update_schedule(
+    key: str,
+    sid: int,
+    body: ScheduleIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(require("reports")),
+):
+    s = _own_schedule(db, user, key, sid)
+    for k, v in body.model_dump().items():
+        setattr(s, k, v)
+    db.commit()
+    return _sched_out(s)
+
+
+@router.delete("/{key}/schedules/{sid}", status_code=204)
+def delete_schedule(
+    key: str, sid: int, db: Session = Depends(get_db), user: User = Depends(require("reports"))
+):
+    db.delete(_own_schedule(db, user, key, sid))
+    db.commit()

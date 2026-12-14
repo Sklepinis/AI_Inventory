@@ -1,10 +1,11 @@
 import {
-  BarChart3, Bell, Boxes, Building2, GraduationCap, ScrollText, Camera, Check, ChevronDown, ChevronRight, History, LayoutDashboard, ListChecks, MapPin, Menu, Moon, MoreHorizontal,
-  LogOut, Plus, Radio, ScanSearch, Search, Settings, Sun, Tags, UserCog, Users, X,
+  BarChart3, Bell, Boxes, Building2, CalendarClock, ClipboardList, GraduationCap, ScrollText, Camera, Check, ChevronDown, ChevronRight, History, LayoutDashboard, ListChecks, MapPin, Menu, Moon, MoreHorizontal,
+  LogOut, Plus, Radio, ScanSearch, Search, Settings, Smartphone, Sun, Tags, UserCog, Users, X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import Avatar from "../components/Avatar";
+import PhoneAccess from "../components/PhoneAccess";
 import { EDIT, useAuth } from "../hooks/useAuth";
 import { useMonitor } from "../hooks/useMonitor";
 import { useTheme } from "../hooks/useTheme";
@@ -17,6 +18,8 @@ const GROUPS: { title: string; items: NavItem[] }[] = [
   { title: "Main", items: [
     { to: "/", label: "Overview", icon: LayoutDashboard, perm: "dashboard" },
     { to: "/inventory", label: "Inventory", icon: Boxes, perm: "inventory" },
+    { to: "/stocktakes", label: "Stock-takes", icon: ClipboardList, perm: "inventory.stocktake" },
+    { to: "/expiring", label: "Expiring soon", icon: CalendarClock, perm: "inventory" },
     { to: "/recognition", label: "AI recognition", icon: ScanSearch, perm: "recognition", level: 2 },
     { to: "/monitoring", label: "Camera monitoring", icon: Camera, perm: "monitoring" },
   ] },
@@ -104,6 +107,7 @@ function ModelStatus() {
 function ProfileMenu({ theme, toggleTheme }: { theme: string; toggleTheme: () => void }) {
   const { user, logout, isAdmin } = useAuth();
   const [open, setOpen] = useState(false);
+  const [phone, setPhone] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const { pathname } = useLocation();
   useEffect(() => setOpen(false), [pathname]);
@@ -136,6 +140,7 @@ function ProfileMenu({ theme, toggleTheme }: { theme: string; toggleTheme: () =>
           </div>
           <div className="pt-1.5">
             <Link role="menuitem" to="/profile" className={item}><UserCog className="h-4 w-4" /> Edit profile</Link>
+            <button role="menuitem" onClick={() => { setOpen(false); setPhone(true); }} className={item}><Smartphone className="h-4 w-4" /> Open on phone</button>
             <button role="menuitem" onClick={toggleTheme} className={`${item} sm:hidden`}>
               {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />} {theme === "dark" ? "Light mode" : "Dark mode"}
             </button>
@@ -143,6 +148,7 @@ function ProfileMenu({ theme, toggleTheme }: { theme: string; toggleTheme: () =>
           </div>
         </div>
       )}
+      {phone && <PhoneAccess onClose={() => setPhone(false)} />}
     </div>
   );
 }

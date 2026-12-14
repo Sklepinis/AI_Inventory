@@ -20,6 +20,14 @@ services:
       ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@example.com}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in the .env file}
       YOLO_MODEL_PATH: ${YOLO_MODEL_PATH:-yolo11n.pt}
+      # e-mail (optional; without SMTP_HOST e-mails stay in the outbox)
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-AI Inventory <no-reply@localhost>}
+      SMTP_STARTTLS: ${SMTP_STARTTLS:-true}
+      APP_URL: ${APP_URL:-https://localhost}
     volumes: [uploads:/srv/uploads, "./backend/models:/srv/models"]
     depends_on:
       db: {condition: service_healthy}

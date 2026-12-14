@@ -22,6 +22,10 @@ import ReportPage from "./pages/ReportPage";
 import ReportsPage from "./pages/ReportsPage";
 import AuditPage from "./pages/AuditPage";
 import TeachPage from "./pages/TeachPage";
+import ExpiringPage from "./pages/ExpiringPage";
+import ResetPasswordPage from "./pages/ResetPasswordPage";
+import StockTakePage, { StockTakesPage } from "./pages/StockTakePage";
+import TwoFactorSetupPage from "./pages/TwoFactorSetupPage";
 import SettingsPage from "./pages/SettingsPage";
 import UsersPage from "./pages/UsersPage";
 
@@ -73,7 +77,8 @@ function OwnerRoutes() {
 function Gate() {
   const { user, loading, isOwner } = useAuth();
   if (loading) return <div className="grid min-h-screen place-items-center"><Spinner label="Loading…" /></div>;
-  if (!user) return <LoginPage />;
+  if (!user) return window.location.pathname.startsWith("/reset-password") ? <ResetPasswordPage /> : <LoginPage />;
+  if (user.mfa_setup_required) return <TwoFactorSetupPage forced />;
   if (isOwner) return <MonitorProvider><OwnerRoutes /></MonitorProvider>; // (the layout reads the monitor state)
   return (
     <MonitorProvider>
@@ -81,6 +86,9 @@ function Gate() {
         <Route element={<AppLayout />}>
           <Route index element={<Home />} />
           <Route path="inventory" element={<Perm k="inventory"><InventoryPage /></Perm>} />
+          <Route path="stocktakes" element={<Perm k="inventory.stocktake"><StockTakesPage /></Perm>} />
+          <Route path="stocktakes/:id" element={<Perm k="inventory.stocktake"><StockTakePage /></Perm>} />
+          <Route path="expiring" element={<Perm k="inventory"><ExpiringPage /></Perm>} />
           <Route path="recognition" element={<Perm k="recognition" level={EDIT}><RecognitionPage /></Perm>} />
           <Route path="monitoring" element={<Perm k="monitoring"><MonitoringPage /></Perm>} />
           <Route path="recognition-history" element={<Perm k="recognition_history"><RecognitionHistoryPage /></Perm>} />

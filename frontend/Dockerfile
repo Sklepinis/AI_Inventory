@@ -1,7 +1,8 @@
 FROM node:22-alpine AS build
 WORKDIR /app
-COPY package.json ./
-RUN npm install
+# exact versions from the lock file (the barcode decoder's code and WebAssembly must match)
+COPY package.json package-lock.json ./
+RUN npm ci
 COPY . .
 RUN npm run build
 

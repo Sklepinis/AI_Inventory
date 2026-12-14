@@ -64,6 +64,45 @@ Money values are hidden for users without the *Prices* permission.
 - **Variants** (e.g. "Red / L", "500 ml"): their own stock row with own quantity, prices and barcode, linked to a base
   item (one level). Listed under the base item; deleting the base keeps the variants.
 
+## Stock: locations, batches, expiry and stock-takes
+
+- Each item's stock is held in **lots**: units at a storage location, optionally a **batch** with an **expiry date**.
+  The item's quantity is the sum; units leave the earliest-expiring lot first (FEFO).
+- **Operations** (Inventory → the warehouse button of an item): **Receive** (location, batch, expiry, supplier /
+  delivery note, delivery cost - optionally becomes the cost price), **Sell**, **Transfer** between locations
+  (batches move with the units), **Write off** (damaged / expired / lost / other). When a quantity goes down in the
+  item form or the quick +/− dialog, you choose whether it was *sold*, *written off* or a *count correction*.
+- **Only sales are revenue.** Write-offs and stock-take losses are valued at cost and reported separately
+  (*Write-off value*, *Stock-take shrinkage*, *Write-offs by reason*). Whether a lower AI count means "sold" is an
+  organization setting.
+- **Expiring soon** lists batches within the warning period (Settings) or already expired, with value at risk.
+- **Stock-takes**: count a location (or everything) by typing or **scanning** (each scan = +1), see the differences
+  and their value, then apply - only counted items change, recorded as *stock-take* movements.
+- Each operation has its own permission (Receive, Transfer, Write off, Stock-take) and is in the audit log.
+
+## E-mail, notifications and scheduled reports
+
+Configure a mail server in `.env` (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`,
+`SMTP_STARTTLS`, and `APP_URL` for links). **Without one, nothing is lost:** every e-mail is kept in the outbox
+(*Platform settings → E-mail*), where the owner can read it, e.g. to pass on a reset link.
+
+- Each user chooses in their profile: **low stock** (right away / daily / off), **expiring batches**,
+  **recognitions to confirm** (daily / off) and, for administrators, **security alerts** (5 failed sign-ins on an
+  account within 15 minutes).
+- A **daily summary** goes out once a day after the organization's chosen hour.
+- **Scheduled reports** (Report → *E-mail me*): daily / weekly / monthly, covering 7-365 days, with the headline
+  numbers in the e-mail and the full report attached (Excel or CSV).
+- A background scheduler in the API runs every minute (`SCHEDULER_ENABLED=false` turns it off).
+
+## Sign-in security
+
+- **Forgot password?** on the sign-in page e-mails a one-time link (valid 1 hour; only its hash is stored). Resetting
+  or changing a password signs the account out on every other device.
+- **Two-factor sign-in** (profile): any authenticator app (TOTP, RFC 6238) via QR code, plus 10 one-time recovery
+  codes. The platform owner can **require it for all administrators** (*Platform settings → Security*); until they
+  set it up they only see the setup screen.
+- Sign-in attempts are throttled; failed and successful sign-ins, password resets and 2FA changes are audited.
+
 ## Teaching the AI and learning from corrections
 
 - **Teach the AI** (menu): pick or create an item (category), add photos (upload or camera) and drag a box around
@@ -93,6 +132,23 @@ docker compose exec -T db pg_restore -U inventory -d inventory --clean --if-exis
 # restore photos
 docker compose run --rm -v ./backups:/b api sh -c "tar -xzf /b/uploads_YYYY-MM-DD_HHMM.tar.gz -C /srv/uploads"
 ```
+
+## Phone on the same Wi-Fi (no hosting needed)
+
+`start.bat` starts the app and keeps it reachable from phones on the same network - **same data as the PC**:
+
+1. **Double-click `start.bat`.** It starts Docker, checks the PC's current network address and - if it changed
+   (new Wi-Fi, router gave a new address) - renews the HTTPS certificate with the local certificate authority in
+   `certs/` (`tools/lan_cert.py`; earlier addresses stay valid, so home Wi-Fi and a phone hotspot both work).
+   It opens https://localhost and prints the phone address.
+2. **In the app:** profile menu → **Open on phone** shows a QR code for the current address.
+3. **First time on a phone:** open `https://<pc-address>/ca.crt` and trust it (iPhone: install the profile, then
+   Settings → General → About → Certificate Trust Settings). Once per phone - renewed certificates keep working.
+
+Notes: the PC must be on with Docker running. Company and guest Wi-Fi networks often block devices from reaching
+each other - use home Wi-Fi or the phone's hotspot. Windows Firewall must allow Docker (`com.docker.backend`) on
+the network's profile. `start.bat dev` also starts the development servers (http://localhost:5173), which use a
+separate development database; `backend/scripts/copy_sqlite_to_postgres.py` copies development data into Docker.
 
 ## Architecture
 
@@ -167,7 +223,7 @@ be confirmed.
 
 ## Tests and code quality
 ```bash
-cd backend && pytest && ruff check .     # 48 tests using a fake detector (PyTorch not required)
+cd backend && pytest && ruff check .     # 62 tests using a fake detector (PyTorch not required)
 cd frontend && npm run e2e                # browser tests (Playwright, uses the installed Microsoft Edge)
 cd frontend && npm test && npm run build
 ```

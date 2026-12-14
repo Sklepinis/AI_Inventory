@@ -14,3 +14,4 @@ pythonpath = ["."]
 "tests/*" = ["E501"]
 "training/*" = ["E501"]
 "app/services/report_service.py" = ["E501"]  # metric explanation texts
+"app/services/notifications.py" = ["E501"]  # e-mail texts

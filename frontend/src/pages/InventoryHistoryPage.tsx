@@ -1,3 +1,4 @@
+import { Movement, MOVEMENT_LABEL } from "../types";
 import { useAuth } from "../hooks/useAuth";
 import { Download } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
@@ -60,9 +61,14 @@ export default function InventoryHistoryPage() {
                 <td className="td whitespace-nowrap">{fmtDate(c.created_at)}</td>
                 <td className="td font-medium">{c.item_name}{c.item_id === null && <span className="ml-2 text-xs text-slate-400">(deleted)</span>}</td>
                 <td className="td">{c.old_quantity}</td><td className="td">{c.new_quantity}</td>
-                <td className={`td font-semibold ${c.difference >= 0 ? "text-emerald-600" : "text-red-600"}`}>{c.difference > 0 ? "+" : ""}{c.difference}</td>
-                <td className="td">{c.op_type === "recognition" ? `Recognition${c.operation_id ? ` #${c.operation_id}` : ""}` : "Manual"}</td>
-                <td className="td text-slate-600">{c.reason}</td>
+                <td className={`td font-semibold ${c.movement === "transfer" ? "text-slate-500" : c.difference >= 0 ? "text-emerald-600" : "text-red-600"}`}>
+                  {c.movement === "transfer" ? `⇄ ${c.units ?? ""}` : `${c.difference > 0 ? "+" : ""}${c.difference}`}</td>
+                <td className="td whitespace-nowrap"><span className={`pill ${MOVE_TONE[c.movement] ?? "bg-slate-100 text-slate-600"}`}>{MOVEMENT_LABEL[c.movement as Movement] ?? c.movement}</span>
+                  {c.op_type === "recognition" && <span className="block text-xs text-slate-400">AI recognition{c.operation_id ? ` #${c.operation_id}` : ""}</span>}</td>
+                <td className="td text-slate-600">{c.reason}
+                  {(c.location_name || c.to_location_name || c.lot_code || c.expiry_date || c.reference) && <span className="mt-0.5 block text-xs text-slate-400">
+                    {[c.to_location_name ? `${c.location_name ?? "No location"} → ${c.to_location_name}` : c.location_name, c.lot_code && `batch ${c.lot_code}`,
+                      c.expiry_date && `expires ${new Date(c.expiry_date).toLocaleDateString("en-GB")}`, c.reference].filter(Boolean).join(" · ")}</span>}</td>
                 <td className="td text-slate-600">{c.user_name ?? "—"}</td>
               </tr>
             ))}
@@ -73,3 +79,8 @@ export default function InventoryHistoryPage() {
     </>
   );
 }
+
+const MOVE_TONE: Record<string, string> = {
+  receive: "bg-emerald-50 text-emerald-700", sale: "bg-brand-50 text-brand-700", transfer: "bg-sky-50 text-sky-800",
+  writeoff: "bg-red-50 text-red-700", stocktake: "bg-amber-50 text-amber-800", count: "bg-slate-100 text-slate-700",
+};

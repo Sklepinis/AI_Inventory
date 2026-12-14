@@ -1,13 +1,15 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from sqlalchemy import (
     JSON,
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     Float,
     ForeignKey,
     Integer,
+    LargeBinary,
     Numeric,
     String,
     Text,
@@ -82,6 +84,14 @@ class User(Base):
     access_role: Mapped[Role | None] = relationship()
     # personal exceptions to the access role: {"inventory.prices": 0, ...}
     permission_overrides: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # bumped on password change/reset: older sign-in tokens stop working
+    token_version: Mapped[int] = mapped_column(Integer, default=0)
+    # two-factor sign-in (authenticator app, TOTP); recovery codes are stored hashed
+    totp_secret: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    recovery_codes: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # e-mail notifications, e.g. {"low_stock": "immediate", "expiring": "daily", "pending_review": "off"}
+    notify: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
@@ -186,9 +196,43 @@ class DetectionResult(Base):
     removed: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
+# movement types of a stock change
+RECEIVE, SALE, TRANSFER, WRITEOFF, STOCKTAKE, ADJUST, COUNT = (
+    "receive",
+    "sale",
+    "transfer",
+    "writeoff",
+    "stocktake",
+    "adjust",
+    "count",
+)
+MOVEMENTS = (RECEIVE, SALE, TRANSFER, WRITEOFF, STOCKTAKE, ADJUST, COUNT)
+WRITEOFF_REASONS = ("damaged", "expired", "lost", "other")
+
+
+class StockLot(TenantMixin, Base):
+    """Units of an item at one storage location, optionally of one batch with an expiry date.
+    An item's quantity is the sum of its lots; stock leaves the earliest-expiring lot first (FEFO)."""
+
+    __tablename__ = "stock_lots"
+    __table_args__ = (CheckConstraint("quantity >= 0", name="ck_lots_quantity_nonneg"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("inventory_items.id", ondelete="CASCADE"), index=True)
+    location_id: Mapped[int | None] = mapped_column(
+        ForeignKey("storage_locations.id"), nullable=True, index=True
+    )
+    lot_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    expiry_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
+    quantity: Mapped[int] = mapped_column(Integer, default=0)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    item: Mapped["InventoryItem"] = relationship()
+    location: Mapped[StorageLocation | None] = relationship()
+
+
 class InventoryTransaction(TenantMixin, Base):
     """Quantity change history. Not editable via the API; kept as an archive after an item is deleted.
-    Every decrease counts as a sale, valued at the item's prices at that moment (unit_price/unit_cost)."""
+    Only 'sale' movements are revenue, valued at the prices of that moment (unit_price/unit_cost);
+    write-offs and stock-take losses are valued at cost."""
 
     __tablename__ = "inventory_transactions"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -203,7 +247,19 @@ class InventoryTransaction(TenantMixin, Base):
     user: Mapped[User | None] = relationship()
     unit_price: Mapped[float | None] = mapped_column(Numeric(12, 2, asdecimal=False), nullable=True)
     unit_cost: Mapped[float | None] = mapped_column(Numeric(12, 2, asdecimal=False), nullable=True)
+    movement: Mapped[str] = mapped_column(String(20), default=ADJUST, index=True)  # see MOVEMENTS
+    subtype: Mapped[str | None] = mapped_column(String(20), nullable=True)  # write-off reason
+    units: Mapped[int | None] = mapped_column(
+        Integer, nullable=True
+    )  # units moved (transfers: total unchanged)
+    location_id: Mapped[int | None] = mapped_column(ForeignKey("storage_locations.id"), nullable=True)
+    to_location_id: Mapped[int | None] = mapped_column(ForeignKey("storage_locations.id"), nullable=True)
+    lot_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    expiry_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    reference: Mapped[str | None] = mapped_column(String(120), nullable=True)  # supplier / document no.
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+    location: Mapped[StorageLocation | None] = relationship(foreign_keys=[location_id])
+    to_location: Mapped[StorageLocation | None] = relationship(foreign_keys=[to_location_id])
 
     @property
     def difference(self) -> int:
@@ -222,6 +278,37 @@ class MonitoringConfiguration(TenantMixin, Base):
     __table_args__ = (CheckConstraint("interval_minutes BETWEEN 1 AND 60", name="ck_interval"),)
 
 
+class StockTake(TenantMixin, Base):
+    """Counting a location (or everything): expected vs counted, applied as 'stocktake' movements."""
+
+    __tablename__ = "stock_takes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    location_id: Mapped[int | None] = mapped_column(ForeignKey("storage_locations.id"), nullable=True)
+    status: Mapped[str] = mapped_column(String(12), default="open")  # open | applied | cancelled
+    note: Mapped[str] = mapped_column(String(300), default="")
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    location: Mapped[StorageLocation | None] = relationship()
+    lines: Mapped[list["StockTakeLine"]] = relationship(
+        cascade="all, delete-orphan", order_by="StockTakeLine.id"
+    )
+
+
+class StockTakeLine(Base):
+    __tablename__ = "stock_take_lines"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    stocktake_id: Mapped[int] = mapped_column(ForeignKey("stock_takes.id", ondelete="CASCADE"), index=True)
+    item_id: Mapped[int | None] = mapped_column(
+        ForeignKey("inventory_items.id", ondelete="SET NULL"), nullable=True
+    )
+    item_name: Mapped[str] = mapped_column(String(330))
+    expected: Mapped[int] = mapped_column(Integer, default=0)
+    counted: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    unit_cost: Mapped[float] = mapped_column(Numeric(12, 2, asdecimal=False), default=0)
+    item: Mapped["InventoryItem | None"] = relationship()
+
+
 class TrainingSample(TenantMixin, Base):
     """'Teach a new item': a photo with a box drawn around one example of a category."""
 
@@ -235,6 +322,57 @@ class TrainingSample(TenantMixin, Base):
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
     category: Mapped[Category] = relationship()
+
+
+class EmailMessage(Base):
+    """Every e-mail the app sends (or keeps, when no mail server is configured)."""
+
+    __tablename__ = "email_messages"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int | None] = mapped_column(
+        ForeignKey("organizations.id"), nullable=True, index=True
+    )
+    to: Mapped[str] = mapped_column(String(255))
+    subject: Mapped[str] = mapped_column(String(300))
+    body: Mapped[str] = mapped_column(Text)
+    kind: Mapped[str] = mapped_column(String(30), default="")  # password_reset, low_stock, digest, report ...
+    attachment_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    attachment: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    status: Mapped[str] = mapped_column(String(12), default="queued", index=True)  # queued|sent|failed|stored
+    error: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class PasswordReset(Base):
+    """A one-time password reset link (only a hash of the token is stored)."""
+
+    __tablename__ = "password_resets"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class ReportSchedule(TenantMixin, Base):
+    """'E-mail me this report every Monday': sent to its creator, with the export attached."""
+
+    __tablename__ = "report_schedules"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    report_key: Mapped[str] = mapped_column(String(40))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    frequency: Mapped[str] = mapped_column(String(10), default="weekly")  # daily | weekly | monthly
+    weekday: Mapped[int] = mapped_column(Integer, default=0)  # 0 = Monday (weekly)
+    day_of_month: Mapped[int] = mapped_column(Integer, default=1)  # 1-28 (monthly)
+    hour: Mapped[int] = mapped_column(Integer, default=7)  # UTC
+    format: Mapped[str] = mapped_column(String(5), default="xlsx")
+    days: Mapped[int] = mapped_column(Integer, default=7)  # period covered by the report
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    user: Mapped[User] = relationship()
 
 
 class AuditLog(Base):

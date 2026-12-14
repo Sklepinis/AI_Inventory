@@ -23,7 +23,7 @@ export interface User {
   role_id: number | null; role_name: string | null;
   permission_overrides: Record<string, Level>;
 }
-export interface Me extends User { permissions: Record<string, Level> }
+export interface Me extends User { permissions: Record<string, Level>; totp_enabled: boolean; mfa_setup_required: boolean }
 export interface AccessRole {
   id: number; name: string; description: string; permissions: Record<string, Level>; users: number;
 }
@@ -55,6 +55,8 @@ export interface Transaction {
   new_quantity: number; difference: number; op_type: "recognition" | "manual";
   reason: string; operation_id: number | null; user_name: string | null;
   unit_price: number | null; created_at: string;
+  movement: string; subtype: string | null; units: number | null; location_name: string | null; to_location_name: string | null;
+  lot_code: string | null; expiry_date: string | null; reference: string | null;
 }
 /** Sections the user may not see come back as null. */
 export interface Stats {
@@ -74,6 +76,7 @@ export interface ModelInfo { weights: string; is_custom: boolean; loaded: boolea
 export interface Settings {
   confidence_threshold: number; max_image_px: number; model_weights: string; model: ModelInfo;
   known_only: boolean; min_area_pct: number;
+  count_decrease_is_sale: boolean; expiry_warning_days: number; digest_hour: number;
 }
 export interface Monitoring {
   enabled: boolean; interval_minutes: number; started_at: string | null;
@@ -154,3 +157,25 @@ export interface AuditEntry {
   changes: Record<string, [unknown, unknown]> | null; ip: string | null; created_at: string;
 }
 export interface AuditPageData { items: AuditEntry[]; total: number; page: number; page_size: number }
+
+// ---- stock operations
+export type Movement = "receive" | "sale" | "transfer" | "writeoff" | "stocktake" | "adjust" | "count";
+export const MOVEMENT_LABEL: Record<Movement, string> = {
+  receive: "Received", sale: "Sold", transfer: "Transferred", writeoff: "Written off", stocktake: "Stock-take", adjust: "Correction", count: "AI count",
+};
+export interface StockLotInfo { id: number; lot_code: string | null; expiry_date: string | null; quantity: number; received_at: string }
+export interface StockLevel { location_id: number | null; location_name: string; quantity: number; lots: StockLotInfo[] }
+export interface ItemStock { item_id: number; quantity: number; unit: string; locations: StockLevel[] }
+export interface ExpiringLot {
+  lot_id: number; item_id: number; item_name: string; unit: string; location_name: string | null; lot_code: string | null;
+  expiry_date: string; days_left: number; quantity: number; value: number | null;
+}
+export interface StockTakeLine { id: number; item_id: number | null; item_name: string; expected: number; counted: number | null; difference: number | null; unit: string; barcode: string | null; value: number | null }
+export interface StockTake {
+  id: number; location_id: number | null; location_name: string; status: "open" | "applied" | "cancelled"; note: string;
+  created_at: string; applied_at: string | null; lines?: StockTakeLine[]; counted: number; total: number; differences: number; value_difference: number | null;
+}
+export interface ReportSchedule {
+  id: number; report_key: string; frequency: "daily" | "weekly" | "monthly"; weekday: number; day_of_month: number; hour: number;
+  format: "xlsx" | "csv"; days: number; active: boolean; last_sent_at: string | null; created_at: string;
+}

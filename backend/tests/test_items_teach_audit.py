@@ -10,6 +10,7 @@ if "app.main" not in sys.modules:  # running this file on its own
     os.environ["DATABASE_URL"] = f"sqlite:///{_tmp}/test.db"
     os.environ["UPLOAD_DIR"] = f"{_tmp}/uploads"
     os.environ["PRELOAD_MODEL"] = "false"
+    os.environ["SCHEDULER_ENABLED"] = "false"
 
 import pytest
 from fastapi.testclient import TestClient
@@ -198,3 +199,18 @@ def test_audit_log(owner, shops):
     plat = owner.get("/api/platform/audit?org_id=0").json()["items"]
     assert any(e["action"] == "organization.create" for e in plat) and all(e["organization_id"] is None for e in plat)
     assert owner.get("/api/platform/training").json()["organizations"]
+
+
+def test_upc_and_ean_spellings_match(shops):
+    from app.services.barcodes import spellings, upc_e_to_a
+
+    assert upc_e_to_a("04252614") == "042100005264"  # GS1 example: UPC-E 0425261 -> UPC-A 04210000526 + check 4
+    assert spellings("036000291452") == ["036000291452", "0036000291452"]
+    assert spellings("0036000291452") == ["0036000291452", "036000291452"]
+    t = shops["Tool Shop"]
+    cid = cat_id(t, "Hand tools")
+    item = t.post("/api/inventory", json={"name": "Glue", "category_id": cid, "barcode": "036000291452"}).json()
+    # saved as UPC-A, scanned as EAN-13 (leading 0): same item
+    assert t.get("/api/inventory/barcode/0036000291452").json()["id"] == item["id"]
+    small = t.post("/api/inventory", json={"name": "Tiny tube", "category_id": cid, "barcode": "042100005264"}).json()
+    assert t.get("/api/inventory/barcode/04252614").json()["id"] == small["id"]  # UPC-E on the package
